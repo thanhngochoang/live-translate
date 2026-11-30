@@ -101,8 +101,12 @@
     <string name="language_en">English</string>
     <string name="settings_translate_to">Translate to</string>
     <string name="settings_source_language">Source language</string>
-    <string name="settings_source_value">EN/ZH (auto-detected)</string>
-    <string name="settings_source_helper">The speech recognition model only supports English and Chinese</string>
+    <string name="settings_source_helper">Pick one language and the app loads only that translation model, which saves memory. Speech recognition supports English and Chinese only.</string>
+    <string name="source_mode_auto">Auto</string>
+    <string name="source_mode_en">English</string>
+    <string name="source_mode_zh">Chinese</string>
+    <string name="loading_model_en">Loading the English model…</string>
+    <string name="loading_model_zh">Loading the Chinese model…</string>
     <string name="settings_packs_header">Downloaded language packs</string>
     <string name="in_use">In use</string>
     <string name="delete_pack_desc">Delete pack %1$s</string>

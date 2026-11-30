@@ -54,6 +54,14 @@ class SettingsRepositoryTest {
         assertTrue(repo.draftTranslation.first())
     }
 
+    @Test fun sourceMode_defaultAuto_andRoundTrips() = runBlocking {
+        assertEquals(SourceMode.AUTO, repo.sourceMode.first())
+        repo.setSourceMode(SourceMode.ZH)
+        assertEquals(SourceMode.ZH, repo.sourceMode.first())
+        repo.setSourceMode(SourceMode.EN)
+        assertEquals(SourceMode.EN, repo.sourceMode.first())
+    }
+
     @Test fun subtitleSize_clamped() = runBlocking {
         repo.setSubtitleSizeSp(40); assertEquals(32, repo.subtitleSizeSp.first())
         repo.setSubtitleSizeSp(5); assertEquals(14, repo.subtitleSizeSp.first())

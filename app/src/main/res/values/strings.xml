@@ -101,8 +101,12 @@
     <string name="language_en">English</string>
     <string name="settings_translate_to">Dịch sang</string>
     <string name="settings_source_language">Ngôn ngữ nguồn</string>
-    <string name="settings_source_value">EN/ZH (tự nhận diện)</string>
-    <string name="settings_source_helper">Model nhận dạng giọng nói chỉ hỗ trợ tiếng Anh và tiếng Trung</string>
+    <string name="settings_source_helper">Chọn hẳn một ngôn ngữ thì app chỉ nạp model dịch của ngôn ngữ đó, đỡ tốn RAM. Nhận dạng giọng nói chỉ hỗ trợ tiếng Anh và tiếng Trung.</string>
+    <string name="source_mode_auto">Tự động</string>
+    <string name="source_mode_en">Tiếng Anh</string>
+    <string name="source_mode_zh">Tiếng Trung</string>
+    <string name="loading_model_en">Đang nạp model tiếng Anh…</string>
+    <string name="loading_model_zh">Đang nạp model tiếng Trung…</string>
     <string name="settings_packs_header">Gói ngôn ngữ đã tải</string>
     <string name="in_use">Đang dùng</string>
     <string name="delete_pack_desc">Xoá gói %1$s</string>

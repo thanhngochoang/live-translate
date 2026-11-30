@@ -8,6 +8,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.thanhngochoang.voicetrans.core.settings.OverlaySettings
 import io.github.thanhngochoang.voicetrans.core.settings.SettingsRepository
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.core.settings.ThemeMode
 import io.github.thanhngochoang.voicetrans.feature.overlay.OverlayController
 import io.github.thanhngochoang.voicetrans.feature.ui.AppLanguage
@@ -42,7 +43,7 @@ class SettingsViewModel @Inject constructor(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settings.themeMode, settings.subtitleSizeSp, settings.overlay, settings.autoStopMinutes,
-        settings.draftTranslation, status,
+        settings.draftTranslation, status, settings.sourceMode,
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val theme = values[0] as ThemeMode
@@ -51,12 +52,13 @@ class SettingsViewModel @Inject constructor(
         val autoStop = values[3] as Int
         val draftTranslation = values[4] as Boolean
         val st = values[5] as Status
+        val sourceMode = values[6] as SourceMode
         SettingsUiState(
             appLanguage = st.appLanguage, themeMode = theme,
             subtitleSizeSp = subtitleSize, overlay = overlay, overlayPermission = st.overlayPermission,
             background = st.background, autoStopMinutes = autoStop,
             draftTranslation = draftTranslation,
-            versionName = versionName, modelVersions = modelVersions,
+            versionName = versionName, modelVersions = modelVersions, sourceMode = sourceMode,
         )
     }.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5_000),
@@ -70,4 +72,5 @@ class SettingsViewModel @Inject constructor(
     fun updateOverlay(transform: (OverlaySettings) -> OverlaySettings) { viewModelScope.launch { settings.updateOverlay(transform) } }
     fun setAutoStop(minutes: Int) { viewModelScope.launch { settings.setAutoStopMinutes(minutes) } }
     fun setDraftTranslation(value: Boolean) { viewModelScope.launch { settings.setDraftTranslation(value) } }
+    fun setSourceMode(mode: SourceMode) { viewModelScope.launch { settings.setSourceMode(mode) } }
 }

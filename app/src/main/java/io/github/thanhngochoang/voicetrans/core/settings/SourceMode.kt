@@ -1,0 +1,13 @@
+package io.github.thanhngochoang.voicetrans.core.settings
+
+import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
+
+/**
+ * Source language of the video. [AUTO] detects EN/ZH per sentence and loads each translation model when first heard;
+ * [EN] and [ZH] fix the language, so only that model is ever loaded (NLLB ~1.15 GB, OPUS ~0.58 GB).
+ */
+enum class SourceMode(val fixed: SourceLang?) {
+    AUTO(null),
+    EN(SourceLang.EN),
+    ZH(SourceLang.ZH),
+}

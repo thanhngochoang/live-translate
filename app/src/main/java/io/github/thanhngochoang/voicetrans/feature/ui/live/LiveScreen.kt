@@ -61,6 +61,9 @@ import io.github.thanhngochoang.voicetrans.feature.session.SessionState
 import io.github.thanhngochoang.voicetrans.feature.session.StopReason
 import io.github.thanhngochoang.voicetrans.feature.session.Utterance
 import io.github.thanhngochoang.voicetrans.feature.ui.theme.VtTheme
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
+import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
+import io.github.thanhngochoang.voicetrans.feature.ui.settings.SourceModeSelector
 
 data class LiveUiState(
     val utterances: List<Utterance> = emptyList(),
@@ -73,6 +76,8 @@ data class LiveUiState(
     val backgroundWarning: Boolean = false,
     val consentDenied: Boolean = false,
     val subtitleSizeSp: Int = 20,
+    val sourceMode: SourceMode = SourceMode.AUTO,
+    val loadingModel: SourceLang? = null,
 )
 
 class LiveActions(
@@ -83,6 +88,7 @@ class LiveActions(
     val onFixBackground: () -> Unit,
     val onDismissBackgroundWarning: () -> Unit,
     val onOpenSettings: () -> Unit,
+    val onSourceMode: (SourceMode) -> Unit = {},
 )
 
 /**
@@ -116,7 +122,10 @@ fun LiveScreen(
                     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
                         .windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    StartStopButton(running, toggle, Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("start_stop_bar"))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SourceModeSelector(state.sourceMode, actions.onSourceMode, Modifier.testTag("live_source_mode"))
+                        StartStopButton(running, toggle, Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("start_stop_bar"))
+                    }
                 }
             }
         }
@@ -258,7 +267,7 @@ private fun androidx.compose.foundation.layout.BoxScope.UtteranceList(state: Liv
         contentPadding = androidx.compose.foundation.layout.PaddingValues(if (compact) 8.dp else 16.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
     ) {
-        itemsIndexed(state.utterances, key = { _, u -> u.id }) { _, u -> UtteranceCard(u, state.subtitleSizeSp, compact) }
+        itemsIndexed(state.utterances, key = { _, u -> u.id }) { _, u -> UtteranceCard(u, state.subtitleSizeSp, compact, state.loadingModel) }
         state.partial?.let { p ->
             item(key = "partial") {
                 val cleanPartial = if (io.github.thanhngochoang.voicetrans.feature.translate.api.CjkFilter.hasCjk(p)) stringResource(R.string.overlay_translating) else p

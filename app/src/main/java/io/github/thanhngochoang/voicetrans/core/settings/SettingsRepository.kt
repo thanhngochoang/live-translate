@@ -20,6 +20,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val autoStop = intPreferencesKey("auto_stop_minutes")
         val consentSeen = booleanPreferencesKey("consent_explainer_seen")
         val draftTranslation = booleanPreferencesKey("draft_translation")
+        val sourceMode = stringPreferencesKey("source_mode")
         val ovEnabled = booleanPreferencesKey("overlay_enabled")
         val ovOpacity = intPreferencesKey("overlay_bg_opacity")
         val ovTextSize = intPreferencesKey("overlay_text_size")
@@ -56,6 +57,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     val draftTranslation: Flow<Boolean> = dataStore.data.map { it[Keys.draftTranslation] ?: true }
     suspend fun setDraftTranslation(value: Boolean) { dataStore.edit { it[Keys.draftTranslation] = value } }
+
+    /** Which translation model a session uses: detected per sentence ([SourceMode.AUTO]) or fixed. */
+    val sourceMode: Flow<SourceMode> = dataStore.data.map { p ->
+        p[Keys.sourceMode]?.let { n -> SourceMode.entries.firstOrNull { it.name == n } } ?: SourceMode.AUTO
+    }
+    suspend fun setSourceMode(mode: SourceMode) { dataStore.edit { it[Keys.sourceMode] = mode.name } }
 
     val overlay: Flow<OverlaySettings> = dataStore.data.map { readOverlay(it) }
 

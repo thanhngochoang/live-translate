@@ -97,6 +97,7 @@ class OverlayController(
     private var captureWarning: io.github.thanhngochoang.voicetrans.feature.session.CaptureWarning? = null
     private var utterances = emptyList<io.github.thanhngochoang.voicetrans.feature.session.Utterance>()
     private var partialText: String? = null
+    private var loadingModel: io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang? = null
     private var partialDraft: String? = null
     private var lastSpeechAtMs = 0L
     private var lastSpeechId = -1L
@@ -224,6 +225,7 @@ class OverlayController(
         scope.launch { session.overlayHidden.collect { overlayHidden = it; refresh() } }
         scope.launch { session.audioClass.collect { audioClass = it; recomputeUi() } }
         scope.launch { session.captureWarning.collect { captureWarning = it; recomputeUi() } }
+        scope.launch { session.loadingModel.collect { loadingModel = it; recomputeUi() } }
         scope.launch {
             session.partial.collect { p ->
                 partialText = p
@@ -289,7 +291,13 @@ class OverlayController(
             partialDraft = partialDraft,
             partialText = partialText,
             inFlight = inFlight != null,
-            translatingText = appContext.getString(io.github.thanhngochoang.voicetrans.R.string.overlay_translating),
+            translatingText = appContext.getString(
+                if (inFlight != null && inFlight.sourceLang == loadingModel) {
+                    io.github.thanhngochoang.voicetrans.feature.ui.live.pendingText(inFlight.sourceLang, loadingModel)
+                } else {
+                    io.github.thanhngochoang.voicetrans.R.string.overlay_translating
+                },
+            ),
         )
         val noticeHeight = if (notice != null) (current.textSizeSp * density * 1.4f).roundToInt() else 0
         val liveHeight = if (live != null) (current.textSizeSp * density * 1.3f).roundToInt() else 0
