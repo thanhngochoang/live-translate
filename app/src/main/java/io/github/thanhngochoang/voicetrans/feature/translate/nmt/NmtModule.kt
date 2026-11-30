@@ -71,7 +71,7 @@ object NmtModule {
             }
         }
 
-        /** Chinese: OPUS-MT zh-vi (~0.58 GB). */
+        /** Chinese: OPUS-MT zh-vi. */
         fun loadOpus(dir: File): NmtTranslator.TextEngine {
             val meta = NmtMeta.parse(File(dir, "meta.json").readText())
             val enc = env.createSession(File(dir, "encoder_model.onnx").path, opts)
@@ -89,7 +89,7 @@ object NmtModule {
             return RealEngine(tok, Seq2SeqEngine(enc, dec, meta, env), meta.eos)
         }
 
-        /** English: NLLB-600M int8 (~1.15 GB). */
+        /** English: NLLB-600M, English + Vietnamese vocabulary, int8. */
         fun loadNllb(dir: File): NmtTranslator.TextEngine {
             val meta = NmtMeta.parse(File(dir, "meta.json").readText())
             val enc = env.createSession(File(dir, "encoder_model.onnx").path, opts)
@@ -99,7 +99,9 @@ object NmtModule {
                 enc.close()
                 throw t
             }
-            val tok = File(dir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, meta) }
+            // kept_ids.txt: the model keeps only the English + Vietnamese vocabulary (absent for an untrimmed model).
+            val keptIds = File(dir, "kept_ids.txt").takeIf { it.exists() }?.inputStream()?.use { NllbTokenizer.readKeptIds(it) }
+            val tok = File(dir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, meta, keptIds) }
             return RealEngine(tok, Seq2SeqEngine(enc, dec, meta, env), meta.eos)
         }
 

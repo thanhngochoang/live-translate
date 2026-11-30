@@ -100,7 +100,8 @@ class TokenizerGoldenTest {
         val opusMeta = NmtMeta.parse(opusMetaFile.readText())
 
         val nllbSpm = File(nllbDir, "sentencepiece.bpe.model")
-        nllb = NllbTokenizer(FileInputStream(nllbSpm), nllbMeta)
+        val keptIds = File(nllbDir, "kept_ids.txt").takeIf { it.exists() }?.inputStream()?.use { NllbTokenizer.readKeptIds(it) }
+        nllb = NllbTokenizer(FileInputStream(nllbSpm), nllbMeta, keptIds)
 
         val opusSrcSpm = File(opusDir, "source.spm")
         val opusTgtSpm = File(opusDir, "target.spm")

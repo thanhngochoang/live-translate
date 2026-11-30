@@ -54,7 +54,8 @@ class NmtEngineGoldenTest {
             val nllbEnc = env.createSession(File(nllbDir, "encoder_model.onnx").path, opts)
             val nllbDec = env.createSession(File(nllbDir, "decoder_model_merged.onnx").path, opts)
             nllbEngine = Seq2SeqEngine(nllbEnc, nllbDec, nllbMeta, env)
-            nllbTokenizer = File(nllbDir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, nllbMeta) }
+            val keptIds = File(nllbDir, "kept_ids.txt").takeIf { it.exists() }?.inputStream()?.use { NllbTokenizer.readKeptIds(it) }
+            nllbTokenizer = File(nllbDir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, nllbMeta, keptIds) }
 
             val opusDir = File(TestModels.dir(), "nmt/opus-zh-vi")
             opusMeta = NmtMeta.parse(File(opusDir, "meta.json").readText())

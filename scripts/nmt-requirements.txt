@@ -6,3 +6,7 @@ onnxruntime>=1.23.2
 sentencepiece>=0.2.0
 sacremoses>=0.2.0
 huggingface_hub>=0.30.0
+datasets>=3.0.0
+sacrebleu>=2.4.0
+truststore>=0.10.0
+onnx>=1.17.0
