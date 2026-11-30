@@ -12,7 +12,9 @@ import io.github.thanhngochoang.voicetrans.feature.asr.AudioClass
 import io.github.thanhngochoang.voicetrans.feature.asr.AudioClassifier
 import io.github.thanhngochoang.voicetrans.feature.asr.ClassTimeline
 import io.github.thanhngochoang.voicetrans.feature.asr.classify
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.feature.translate.api.CjkFilter
+import io.github.thanhngochoang.voicetrans.feature.translate.api.LangEngineState
 import io.github.thanhngochoang.voicetrans.feature.translate.api.LanguageDetector
 import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
 import io.github.thanhngochoang.voicetrans.feature.translate.api.TranslateMode
@@ -29,6 +31,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -36,7 +39,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.consumeAsFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -86,6 +91,14 @@ class TranslationSession @Inject constructor(
     /** Per-session flag, reset to false on [start]. */
     val overlayHidden: StateFlow<Boolean> = _overlayHidden.asStateFlow()
     fun setOverlayHidden(hidden: Boolean) { _overlayHidden.value = hidden }
+
+    /**
+     * The source language whose translation model is loading right now, or null. The UI shows "loading the English /
+     * Chinese model" in place of "translating" for sentences of that language.
+     */
+    val loadingModel: Flow<SourceLang?> = translator.engineStates
+        .map { states -> SourceLang.entries.firstOrNull { states[it] == LangEngineState.Loading } }
+        .distinctUntilChanged()
 
     /** Latency hook: the utterance and the ms between its Final and the translation result. */
     val translatedAt: SharedFlow<Pair<Utterance, Long>> = _translatedAt.asSharedFlow()
@@ -169,6 +182,14 @@ class TranslationSession @Inject constructor(
         val timeline = ClassTimeline()
         val classifiedUntil = MutableStateFlow(0L)
         run {
+            // 0. a fixed source language loads only its model, right away, and releases the other one
+            launch {
+                settings.sourceMode.distinctUntilChanged().collect { mode ->
+                    val lang = mode.fixed ?: return@collect
+                    translator.retainOnly(lang)
+                    translator.preload(lang)
+                }
+            }
             // 1. capture: detect blocked capture, fan frames out
             launch {
                 val detectorState = CaptureBlockedDetector()
@@ -279,9 +300,14 @@ class TranslationSession @Inject constructor(
         }
     }
 
+    /** The fixed source language, or the detected one in [SourceMode.AUTO]. */
+    private suspend fun languageOf(text: String): SourceLang = settings.sourceMode.first().fixed ?: detector.detect(text)
+
     private suspend fun onPartial(text: String, draftQueue: Channel<DraftTask>) {
+        val lang = languageOf(text)
+        // Start loading this language's model while the sentence is still being spoken.
+        if (translator.engineStates.value[lang] == LangEngineState.Unloaded) translator.preload(lang)
         if (!settings.draftTranslation.first()) return
-        val lang = detector.detect(text)
         if (shouldDraft(text, lastDraftedText, lang)) {
             lastDraftedText = text
             val id = ++nextDraftId
@@ -314,7 +340,7 @@ class TranslationSession @Inject constructor(
         // Wait (bounded) until every window fully inside the sentence is classified.
         withTimeoutOrNull(CLASSIFY_WAIT_MS) { classifiedUntil.first { it >= p.endMs - WINDOW_MS } }
         val cls = timeline.majority(p.startMs, p.endMs)
-        val sourceLang = detector.detect(p.text)
+        val sourceLang = languageOf(p.text)
         Log.i(TAG, "admit sentence: [${p.text}], cls=$cls, lang=$sourceLang")
         if (cls == AudioClass.MUSIC || cls == AudioClass.SINGING) {
             Log.i(TAG, "appendMusic for $cls: [${p.text}]")

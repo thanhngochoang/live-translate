@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.thanhngochoang.voicetrans.R
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.core.settings.ThemeMode
 import io.github.thanhngochoang.voicetrans.feature.ui.AppLanguage
 import io.github.thanhngochoang.voicetrans.feature.ui.ScreenFrame
@@ -110,6 +111,18 @@ internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, tagPrefi
     }
 }
 
+/** Auto / English / Chinese. A fixed language loads only that translation model (less memory). */
+@Composable
+internal fun SourceModeSelector(selected: SourceMode, onSelect: (SourceMode) -> Unit, modifier: Modifier = Modifier) {
+    Segmented(
+        listOf(
+            SourceMode.AUTO to stringResource(R.string.source_mode_auto), SourceMode.EN to stringResource(R.string.source_mode_en),
+            SourceMode.ZH to stringResource(R.string.source_mode_zh),
+        ),
+        selected, "source", onSelect = onSelect, modifier = modifier,
+    )
+}
+
 @Composable
 private fun MainPage(state: SettingsUiState, actions: SettingsActions, onBack: () -> Unit, openOverlay: () -> Unit, openAbout: () -> Unit) {
     ScreenFrame(Modifier.testTag("settings_root")) {
@@ -132,7 +145,7 @@ private fun MainPage(state: SettingsUiState, actions: SettingsActions, onBack: (
                 Switch(checked = state.draftTranslation, onCheckedChange = actions.onDraftTranslation, modifier = Modifier.testTag("draft_switch"))
             }
             Text(stringResource(R.string.settings_source_language), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            Text(stringResource(R.string.settings_source_value), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SourceModeSelector(state.sourceMode, actions.onSourceMode)
             Text(stringResource(R.string.settings_source_helper), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 

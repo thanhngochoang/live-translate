@@ -41,6 +41,8 @@ fun LiveRoute(
     val background by model.background.collectAsState()
     val size by model.subtitleSizeSp.collectAsState()
     val exitReason by model.exitReason.collectAsState()
+    val sourceMode by model.sourceMode.collectAsState()
+    val loadingModel by model.loadingModel.collectAsState()
     var showExplainer by rememberSaveable { mutableStateOf(false) }
     var backgroundDismissed by rememberSaveable { mutableStateOf(false) }
     var autoStartHandled by rememberSaveable { mutableStateOf(false) }
@@ -65,6 +67,7 @@ fun LiveRoute(
         utterances = utterances, partial = partial, partialTranslation = partialTranslation,
         sessionState = sessionState, captureWarning = warning, engineState = engineState,
         exitReason = exitReason, consentDenied = denied, subtitleSizeSp = size,
+        sourceMode = sourceMode, loadingModel = loadingModel,
         backgroundWarning = !backgroundDismissed && (!background.notificationsGranted || !background.batteryUnrestricted || !background.overlayGranted),
     )
     val actions = remember(model, consent, seen) {
@@ -72,6 +75,7 @@ fun LiveRoute(
             onStart = start, onStop = model::stopSession, onRetryConsent = { consent.request() },
             onDismissExitReason = model::dismissExitReason, onFixBackground = onFixBackground,
             onDismissBackgroundWarning = { backgroundDismissed = true }, onOpenSettings = onOpenSettings,
+            onSourceMode = model::setSourceMode,
         )
     }
     if (listState != null) LiveScreen(state, actions, listState) else LiveScreen(state, actions)

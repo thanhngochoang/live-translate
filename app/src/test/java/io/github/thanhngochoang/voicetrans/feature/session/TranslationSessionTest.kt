@@ -8,6 +8,7 @@ import io.github.thanhngochoang.voicetrans.core.audio.AudioUnavailableException
 import io.github.thanhngochoang.voicetrans.core.audio.PlaybackProbe
 import io.github.thanhngochoang.voicetrans.core.audio.PlaybackState
 import io.github.thanhngochoang.voicetrans.core.settings.SettingsRepository
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.feature.asr.AsrEngine
 import io.github.thanhngochoang.voicetrans.feature.asr.AsrEvent
 import io.github.thanhngochoang.voicetrans.feature.asr.AudioClassifier
@@ -85,6 +86,10 @@ private class FakeTranslator(
     val calls = mutableListOf<Triple<String, SourceLang, TranslateMode>>()
     var maxConcurrent = 0
     private var running = 0
+    val preloads = mutableListOf<SourceLang>()
+    val retained = mutableListOf<SourceLang>()
+    override fun preload(lang: SourceLang) { preloads += lang }
+    override fun retainOnly(lang: SourceLang) { retained += lang }
     override suspend fun translate(text: String, from: SourceLang, mode: TranslateMode): Result<String> {
         calls += Triple(text, from, mode)
         running++; maxConcurrent = maxOf(maxConcurrent, running)
@@ -151,6 +156,27 @@ class TranslationSessionTest {
         gate.complete(Unit)
         runCurrent()
         assertEquals("chào buổi sáng", s.utterances.value.single().translation)
+    }
+
+    @Test fun fixedSource_usesThatLanguage_loadsOnlyItsModelAtStart() = runTest {
+        val rig = Rig(asrEvents = mapOf(1 to listOf(final("good morning", 0, 1000))))
+        rig.settings.setSourceMode(SourceMode.ZH)
+        val s = session(rig)
+        s.start(backgroundScope, noiseFrames(5))
+        runCurrent()
+        assertEquals(listOf(SourceLang.ZH), rig.translator.retained)
+        assertEquals(listOf(SourceLang.ZH), rig.translator.preloads)
+        assertEquals(SourceLang.ZH, s.utterances.value.single().sourceLang)
+        assertEquals(SourceLang.ZH, rig.translator.calls.single().second)
+    }
+
+    @Test fun autoSource_partialPreloadsTheDetectedLanguage_only() = runTest {
+        val rig = Rig(asrEvents = mapOf(1 to listOf(AsrEvent.Partial("你好世界"))))
+        val s = session(rig)
+        s.start(backgroundScope, noiseFrames(3))
+        runCurrent()
+        assertEquals(listOf(SourceLang.ZH), rig.translator.preloads.distinct())
+        assertTrue(rig.translator.retained.isEmpty())
     }
 
     @Test fun translationsAreSequential() = runTest {
