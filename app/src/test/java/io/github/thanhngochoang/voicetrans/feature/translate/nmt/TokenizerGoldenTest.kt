@@ -122,6 +122,22 @@ class TokenizerGoldenTest {
     }
 
     @Test
+    fun nllb_ignoresStaleKeptIds_forUntrimmedModel() {
+        // An untrimmed model (original language-token ids) with a kept_ids.txt left over beside it must keep the
+        // original ids, or the model is fed ids from another vocabulary.
+        val nllbDir = File(modelsDir(), "nmt/nllb-600m")
+        val keptFile = File(nllbDir, "kept_ids.txt")
+        org.junit.Assume.assumeTrue("needs the trimmed model's kept_ids.txt", keptFile.exists())
+        val keptIds = keptFile.inputStream().use { NllbTokenizer.readKeptIds(it) }
+        val untrimmed = NmtMeta.parse(File(nllbDir, "meta.json").readText()).copy(srcLangToken = 256047, forcedBos = 256193)
+        val plain = File(nllbDir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, untrimmed) }
+        val stale = File(nllbDir, "sentencepiece.bpe.model").inputStream().use { NllbTokenizer(it, untrimmed, keptIds) }
+        val text = "The weather is lovely today."
+        assertArrayEquals(plain.encode(text), stale.encode(text))
+        assertEquals(256047, stale.encode(text).first())
+    }
+
+    @Test
     fun nllb_decode_matchesHuggingFace() {
         goldens("nllb-600m").decode.forEach {
             assertEquals(it.text, nllb.decode(it.ids))

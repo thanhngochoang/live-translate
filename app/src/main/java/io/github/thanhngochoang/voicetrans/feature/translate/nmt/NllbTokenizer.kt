@@ -16,12 +16,16 @@ class NllbTokenizer(spmModel: InputStream, val meta: NmtMeta, keptIds: IntArray?
 
     private val sp = SentencePieceModel.load(spmModel)
 
-    /** Model id -> original HF id, or null when the model uses the original ids. */
-    private val kept: IntArray? = keptIds
-    private val oldToNew: Map<Int, Int>? = keptIds?.let { ids -> HashMap<Int, Int>(ids.size * 2).apply { ids.forEachIndexed { i, o -> put(o, i) } } }
+    /**
+     * Model id -> original HF id, or null when the model uses the original ids. A trimmed model's meta holds remapped
+     * language-token ids, which are below the kept vocabulary size; an untrimmed model's (e.g. 256047) are not, so a
+     * kept_ids.txt left beside an untrimmed model is ignored.
+     */
+    private val kept: IntArray? = keptIds?.takeIf { (meta.srcLangToken ?: DEFAULT_SRC_LANG) < it.size }
+    private val oldToNew: Map<Int, Int>? = kept?.let { ids -> HashMap<Int, Int>(ids.size * 2).apply { ids.forEachIndexed { i, o -> put(o, i) } } }
 
     /** Kept piece text -> model id, for splitting pieces outside the kept vocabulary. */
-    private val keptPieces: Map<String, Int>? = keptIds?.let { ids ->
+    private val keptPieces: Map<String, Int>? = kept?.let { ids ->
         HashMap<String, Int>(ids.size * 2).apply {
             ids.forEachIndexed { i, o -> pieceOf(o)?.let { put(it, i) } }
         }
@@ -31,7 +35,7 @@ class NllbTokenizer(spmModel: InputStream, val meta: NmtMeta, keptIds: IntArray?
     private val spaceTokenId = toModelIds(sp.pieceToIndex["▁"]?.let { it + 1 } ?: 248059).first()
 
     override fun encode(text: String): IntArray {
-        val prefix = meta.srcLangToken ?: 256047
+        val prefix = meta.srcLangToken ?: DEFAULT_SRC_LANG
         val eos = meta.eos
 
         if (text.isEmpty()) {
@@ -146,6 +150,8 @@ class NllbTokenizer(spmModel: InputStream, val meta: NmtMeta, keptIds: IntArray?
     }
 
     companion object {
+        private const val DEFAULT_SRC_LANG = 256047 // eng_Latn in the original vocabulary
+
         /** Parses kept_ids.txt: one original HF id per line. */
         fun readKeptIds(stream: InputStream): IntArray =
             stream.bufferedReader().readLines().mapNotNull { it.trim().takeIf(String::isNotEmpty)?.toInt() }.toIntArray()
