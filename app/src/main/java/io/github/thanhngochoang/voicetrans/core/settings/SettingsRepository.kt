@@ -58,9 +58,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     val draftTranslation: Flow<Boolean> = dataStore.data.map { it[Keys.draftTranslation] ?: true }
     suspend fun setDraftTranslation(value: Boolean) { dataStore.edit { it[Keys.draftTranslation] = value } }
 
-    /** Which translation model a session uses: detected per sentence ([SourceMode.AUTO]) or fixed. */
+    /** Which translation model a session uses: fixed (Chinese by default) or detected per sentence ([SourceMode.AUTO]). */
     val sourceMode: Flow<SourceMode> = dataStore.data.map { p ->
-        p[Keys.sourceMode]?.let { n -> SourceMode.entries.firstOrNull { it.name == n } } ?: SourceMode.AUTO
+        p[Keys.sourceMode]?.let { n -> SourceMode.entries.firstOrNull { it.name == n } } ?: SourceMode.ZH
     }
     suspend fun setSourceMode(mode: SourceMode) { dataStore.edit { it[Keys.sourceMode] = mode.name } }
 

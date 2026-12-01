@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -111,7 +112,8 @@ private class FakeProbe(var state: PlaybackState = PlaybackState(false, false)) 
 class TranslationSessionTest {
 
     private class Rig(
-        val settings: SettingsRepository = SettingsRepository(FakeDataStore()),
+        // These tests exercise per-sentence detection: AUTO, not the app default (ZH).
+        val settings: SettingsRepository = SettingsRepository(FakeDataStore()).also { runBlocking { it.setSourceMode(SourceMode.AUTO) } },
         val translator: FakeTranslator = FakeTranslator(),
         val classifier: AudioClassifier = FakeClassifier { SPEECH_SCORES },
         val probe: FakeProbe = FakeProbe(),

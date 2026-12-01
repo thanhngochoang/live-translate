@@ -26,6 +26,7 @@ class TranslatorBenchmarkTest {
         val store = ModelModule.modelStore(instr.targetContext)
         runBlocking { store.refresh() }
         val translator = NmtModule.provideNmtTranslator(
+            instr.targetContext,
             store,
             Executors.newSingleThreadExecutor().asCoroutineDispatcher(),
         )

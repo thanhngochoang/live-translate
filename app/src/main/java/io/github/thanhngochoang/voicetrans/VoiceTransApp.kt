@@ -18,7 +18,7 @@ class VoiceTransApp : Application() {
         super.onCreate()
         overlayController.bindProcessLifecycle() // foreground/background drives the floating subtitle
         modelStore.startRefresh() // finds out whether the models still have to be downloaded
-        // Translation engines load lazily, per language, when a session first needs them (see NmtTranslator).
+        // Translation engines load lazily, per language, when a session first needs them (see RustTranslator).
     }
 
     /**
