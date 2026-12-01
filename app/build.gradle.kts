@@ -58,13 +58,6 @@ android {
 
     androidResources { noCompress += listOf("onnx") }
 
-    packaging {
-        jniLibs {
-            pickFirsts += "**/libonnxruntime.so"
-            pickFirsts += "**/libonnxruntime4j_jni.so"
-        }
-    }
-
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
@@ -80,7 +73,6 @@ kotlin {
 
 dependencies {
     implementation(files("libs/sherpa-onnx-${libs.versions.sherpaOnnx.get()}.aar"))
-    implementation(libs.onnxruntime.android)
     implementation("${libs.jna.get()}@aar")
 
     implementation(libs.androidx.core.ktx)
