@@ -199,8 +199,8 @@ Baseline / result checklist (fill in):
 
 | Bar | Kotlin baseline (Task 0) | Rust | Limit |
 |---|---|---|---|
-| FLORES chrF++ NLLB (host, ORT 1.32) | 57.25 (Python) | | ≥ 56.75 |
-| FLORES chrF++ OPUS (host, ORT 1.32) | 30.09 (Python) | | ≥ 29.59 |
+| FLORES chrF++ NLLB (host, ORT 1.32) | 57.25 (Python) | 57.25 (Task 4) | ≥ 56.75 |
+| FLORES chrF++ OPUS (host, ORT 1.32) | 30.09 (Python) | 30.08 (Task 4) | ≥ 29.59 |
 | EN final / draft p50 (ms) | | | ≤ 1.10 × baseline |
 | ZH final / draft p50 (ms) | | | ≤ 1.10 × baseline |
 | RSS EN / ZH loaded (kB) | | | ≤ baseline + 51 200 |
