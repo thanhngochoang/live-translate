@@ -201,10 +201,10 @@ Baseline / result checklist (fill in):
 |---|---|---|---|
 | FLORES chrF++ NLLB (host, ORT 1.32) | 57.25 (Python) | 57.25 (Task 4) | ≥ 56.75 |
 | FLORES chrF++ OPUS (host, ORT 1.32) | 30.09 (Python) | 30.08 (Task 4) | ≥ 29.59 |
-| EN final / draft p50 (ms) | | | ≤ 1.10 × baseline |
-| ZH final / draft p50 (ms) | | | ≤ 1.10 × baseline |
-| RSS EN / ZH loaded (kB) | | | ≤ baseline + 51 200 |
-| release APK (bytes) | | | ≤ baseline + 5 242 880 |
+| EN final / draft p50 (ms) | 4221 / 995 | 173 / 111 | ≤ 1.10 × baseline |
+| ZH final / draft p50 (ms) | 2775 / 278 | 40 / 18 | ≤ 1.10 × baseline |
+| RSS EN / ZH loaded (kB) | 826820 / 405760 | 803900 / 426004 | ≤ baseline + 51 200 |
+| release APK (bytes) | 61015940 | 62479643 (+1 463 703, before deleting Kotlin NMT) | ≤ baseline + 5 242 880 |
 
 - [ ] **Step 1:** Emulator (lock): run `TranslatorBenchmarkTest` on the Task 7 build, fill the table; `./gradlew assembleRelease`, fill the APK row. Any row over its limit → stop, report the table to the user, do not continue.
 - [ ] **Step 2:** Delete the files above; `./gradlew :app:testDebugUnitTest assembleRelease` → PASS; `scripts/check-so-alignment.sh app/build/outputs/apk/release/app-release.apk` → PASS; `unzip -l` shows exactly one `libonnxruntime.so` and no `libonnxruntime4j_jni.so`.

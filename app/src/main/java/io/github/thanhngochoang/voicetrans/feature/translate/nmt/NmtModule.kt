@@ -34,8 +34,8 @@ object NmtModule {
         }.asCoroutineDispatcher()
 
     /**
-     * The app's translator: the Rust core (`rust/crates/voicetrans-ffi`) through [RustTranslator]. The Kotlin engines
-     * in this package stay until the Rust port is measured on the phone.
+     * The app's translator: the Rust core (`rust/crates/voicetrans-ffi`) through [RustTranslator]. Translation itself
+     * (tokenizer, beam search, ONNX Runtime) lives in the Rust core.
      */
     @Provides
     @Singleton
