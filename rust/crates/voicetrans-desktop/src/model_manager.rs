@@ -270,6 +270,7 @@ fn download_files(
 ) -> Result<(), String> {
     let total: u64 = entries.iter().map(|f| f.size.max(1)).sum::<u64>().max(1);
     let mut done = 0u64;
+    let mut failures: Vec<String> = Vec::new();
     for f in entries {
         let weight = f.size.max(1);
         let dest = models_dir.join(&f.dest);
@@ -283,17 +284,27 @@ fn download_files(
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let tmp = dest.with_extension("tmp");
-        download_to_file(&f.url, &tmp, &|frac| {
+        // A network error on one file keeps its partial .tmp (resumed next run) and the files already
+        // verified; the remaining files are still attempted.
+        if let Err(e) = download_to_file(&f.url, &tmp, &|frac| {
             on_progress(at(frac), format!("Đang tải {} ({:.0}%)...", f.id, frac * 100.0));
-        })?;
+        }) {
+            failures.push(format!("{}: {e}", f.id));
+            continue;
+        }
         if !verify_sha256(&tmp, &f.sha256) {
             let _ = fs::remove_file(&tmp);
-            return Err(format!("Sai mã kiểm tra SHA-256 cho {}", f.id));
+            failures.push(format!("Sai mã kiểm tra SHA-256 cho {}", f.id));
+            continue;
         }
         fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
         done += weight;
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
 }
 
 fn download_sherpa_engine(models_dir: &Path, on_progress: &dyn Fn(f32, String)) -> Result<(), String> {
@@ -364,25 +375,75 @@ fn https_agent() -> Result<ureq::Agent, String> {
         .build())
 }
 
+/// `Range` header value that continues a partial download of `existing` bytes; `None` when nothing is there yet.
+fn range_header(existing: u64) -> Option<String> {
+    (existing > 0).then(|| format!("bytes={existing}-"))
+}
+
+/// What to do with the `.tmp` file given the server's answer to a ranged request.
+#[derive(Debug, PartialEq, Eq)]
+enum ResumeAction {
+    /// 206: keep the bytes and append the body.
+    Append,
+    /// 200 (range ignored): truncate and write the whole body.
+    Restart,
+    /// 416: the tmp file already holds the whole file; go to verification.
+    Complete,
+}
+
+fn resume_action(status: u16) -> Option<ResumeAction> {
+    match status {
+        206 => Some(ResumeAction::Append),
+        200 => Some(ResumeAction::Restart),
+        416 => Some(ResumeAction::Complete),
+        _ => None,
+    }
+}
+
+/// Downloads `url` into `dest`, continuing from the bytes already in `dest` (a leftover `.tmp`). Progress counts
+/// the bytes already present. The partial file is kept on a network error so the next run resumes.
 fn download_to_file(
     url: &str,
     dest: &Path,
     on_progress: &dyn Fn(f32),
 ) -> Result<(), String> {
     let agent = https_agent()?;
-    let resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("Lỗi kết nối tải model: {e}"))?;
-    let total: Option<u64> = resp
+    let existing = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    let mut req = agent.get(url);
+    if let Some(range) = range_header(existing) {
+        req = req.set("Range", &range);
+    }
+    let resp = match req.call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(416, _)) if existing > 0 => {
+            on_progress(1.0);
+            return Ok(());
+        }
+        Err(e) => return Err(format!("Lỗi kết nối tải model: {e}")),
+    };
+    let action = resume_action(resp.status())
+        .ok_or_else(|| format!("Máy chủ trả về mã {}", resp.status()))?;
+    let (mut downloaded, mut out) = match action {
+        ResumeAction::Complete => {
+            on_progress(1.0);
+            return Ok(());
+        }
+        ResumeAction::Append => (
+            existing,
+            fs::OpenOptions::new()
+                .append(true)
+                .open(dest)
+                .map_err(|e| format!("Lỗi ghi file: {e}"))?,
+        ),
+        ResumeAction::Restart => (0, File::create(dest).map_err(|e| format!("Lỗi ghi file: {e}"))?),
+    };
+    let body_len: Option<u64> = resp
         .header("Content-Length")
         .and_then(|s| s.parse::<u64>().ok());
+    let total = body_len.map(|l| l + downloaded);
 
     let mut reader = resp.into_reader();
-    let mut out = File::create(dest).map_err(|e| format!("Lỗi ghi file: {e}"))?;
     let mut buf = vec![0u8; 64 * 1024];
-    let mut downloaded = 0u64;
-
     loop {
         let n = reader.read(&mut buf).map_err(|e| format!("Lỗi đọc stream: {e}"))?;
         if n == 0 {
@@ -462,6 +523,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn range_header_from_existing_length() {
+        assert_eq!(range_header(0), None);
+        assert_eq!(range_header(1024).as_deref(), Some("bytes=1024-"));
+    }
+
+    #[test]
+    fn resume_action_by_status() {
+        assert_eq!(resume_action(206), Some(ResumeAction::Append));
+        assert_eq!(resume_action(200), Some(ResumeAction::Restart));
+        assert_eq!(resume_action(416), Some(ResumeAction::Complete));
+        assert_eq!(resume_action(500), None);
     }
 
     #[test]
