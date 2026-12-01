@@ -268,7 +268,14 @@ jobs:
   publish-release:
     name: Publish Release (Keep Latest 2)
     needs: [android, windows, linux, macos]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    # Publish even when the macOS job fails or is cancelled (macOS arm64 runners are
+    # sometimes unavailable); the macOS zip is then left out of the release.
+    if: >-
+      always() &&
+      needs.android.result == 'success' &&
+      needs.windows.result == 'success' &&
+      needs.linux.result == 'success' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -291,11 +298,17 @@ jobs:
           cp release-assets/voicetrans-windows-x64/VoiceTrans-Setup.exe upload/VoiceTrans-Windows-Setup.exe
           cp release-assets/voicetrans-windows-x64/VoiceTrans.exe upload/VoiceTrans-Windows.exe
           cp release-assets/voicetrans-linux-x64/VoiceTrans-Linux-x64.tar.gz upload/VoiceTrans-Linux-x64.tar.gz
-          cp release-assets/voicetrans-macos-app/VoiceTrans-macOS.zip upload/VoiceTrans-macOS.zip
+          NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, macOS .app, Linux)."
+          if [ "${{ needs.macos.result }}" = "success" ]; then
+            cp release-assets/voicetrans-macos-app/VoiceTrans-macOS.zip upload/VoiceTrans-macOS.zip
+          else
+            echo "::warning::macOS job result: ${{ needs.macos.result }}; publishing without the macOS app."
+            NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, Linux). The macOS app is missing from this release because the macOS job did not succeed (${{ needs.macos.result }})."
+          fi
 
           gh release create "$TAG" upload/* \
             --title "VoiceTrans VI $TAG" \
-            --notes "Automated multi-platform build (Android APK, Windows Setup/Portable, macOS .app, Linux)."
+            --notes "$NOTES"
 
           # Keep only the 2 most recent releases and remove older ones + tags
           OLD_TAGS=$(gh release list --limit 100 --json tagName --jq '.[2:][].tagName')
