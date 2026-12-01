@@ -5,9 +5,10 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 use tokio::sync::mpsc;
 use voicetrans_core::nmt::engine::TranslateMode;
 use voicetrans_core::nmt::translator::{
@@ -34,6 +35,9 @@ pub enum PipelineEvent {
         id: i64,
         result: Result<String, String>,
     },
+    /// A quick (draft-mode) translation of the sentence still being spoken; replaced by the sentence's
+    /// [`PipelineEvent::Translated`] once it ends.
+    DraftTranslated(String),
     /// The language whose model is loading now, or `None` once no model is loading.
     LoadingModel(Option<SourceLang>),
     Warning(String),
@@ -58,26 +62,110 @@ fn shared_wake(on_wake: impl Fn() + Send + 'static) -> Wake {
     Arc::new(move || (on_wake.lock().unwrap_or_else(PoisonError::into_inner))())
 }
 
+/// Whether the sentence being spoken has grown enough since the last draft to translate it again (same rule
+/// as Android's `DraftPolicy`): English from 3 words, then every 2 more; Chinese from 4 characters, then
+/// every 3 more.
+pub fn should_draft(text: &str, last_drafted: Option<&str>, lang: SourceLang) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let size = |t: &str| match lang {
+        SourceLang::En => t.split_whitespace().count(),
+        SourceLang::Zh => t.chars().filter(|c| !c.is_whitespace()).count(),
+    };
+    let (first, step) = match lang {
+        SourceLang::En => (3, 2),
+        SourceLang::Zh => (4, 3),
+    };
+    match last_drafted {
+        None => size(text) >= first,
+        Some(last) => size(text) >= size(last) + step,
+    }
+}
+
+#[derive(Default)]
+struct DraftSlot {
+    pending: Option<(String, SourceLang)>,
+    /// Bumped when a sentence ends, so a draft of the finished sentence is never shown after it.
+    sentence: u64,
+}
+
+/// The latest draft request: the ASR thread offers the sentence being spoken, the worker takes only the newest.
+#[derive(Clone, Default)]
+pub struct Drafts(Arc<Mutex<DraftSlot>>);
+
+impl Drafts {
+    fn slot(&self) -> std::sync::MutexGuard<'_, DraftSlot> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Replaces any pending draft with this text.
+    pub fn offer(&self, text: String, lang: SourceLang) {
+        self.slot().pending = Some((text, lang));
+    }
+
+    /// The sentence ended (its Final is queued): drop its pending draft and any draft still being translated.
+    pub fn end_sentence(&self) {
+        let mut slot = self.slot();
+        slot.pending = None;
+        slot.sentence += 1;
+    }
+
+    fn take(&self) -> Option<(u64, String, SourceLang)> {
+        let mut slot = self.slot();
+        let sentence = slot.sentence;
+        slot.pending.take().map(|(t, l)| (sentence, t, l))
+    }
+
+    fn sentence(&self) -> u64 {
+        self.slot().sentence
+    }
+}
+
+/// How long the worker waits for a finished sentence before it translates the newest draft.
+const DRAFT_POLL: Duration = Duration::from_millis(40);
+
 /// Translates the queued sentences one after another (FINAL mode) and reports each as
-/// [`PipelineEvent::Translated`]. Sending to the queue never blocks, so the ASR thread never waits for a
-/// translation. Ends when the queue's sender or the event receiver is dropped, then closes `translator`.
+/// [`PipelineEvent::Translated`]; between sentences it translates the newest draft (DRAFT mode) and reports
+/// [`PipelineEvent::DraftTranslated`]. Finished sentences always go first. Sending to the queue never blocks,
+/// so the ASR thread never waits for a translation. Ends when the queue's sender or the event receiver is
+/// dropped, then closes `translator`.
 pub fn spawn_translation_worker(
     translator: Arc<NmtTranslator>,
     rx: Receiver<TranslationRequest>,
+    drafts: Drafts,
     events: Sender<PipelineEvent>,
     on_wake: impl Fn() + Send + 'static,
 ) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("translation-worker".into())
         .spawn(move || {
-            for (id, text, lang) in rx {
-                let result = translator
-                    .translate(&text, lang, TranslateMode::Final)
-                    .map_err(|e| e.to_string());
-                if events.send(PipelineEvent::Translated { id, result }).is_err() {
-                    break;
+            loop {
+                match rx.recv_timeout(DRAFT_POLL) {
+                    Ok((id, text, lang)) => {
+                        let result = translator
+                            .translate(&text, lang, TranslateMode::Final)
+                            .map_err(|e| e.to_string());
+                        if events.send(PipelineEvent::Translated { id, result }).is_err() {
+                            break;
+                        }
+                        on_wake();
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => break,
                 }
-                on_wake();
+                let Some((sentence, text, lang)) = drafts.take() else { continue };
+                // A failed draft is not shown: the sentence's final translation reports any error.
+                if let Ok(t) = translator.translate(&text, lang, TranslateMode::Draft) {
+                    if drafts.sentence() == sentence {
+                        if events.send(PipelineEvent::DraftTranslated(t)).is_err() {
+                            break;
+                        }
+                        on_wake();
+                    }
+                }
             }
             translator.close();
         })
@@ -197,7 +285,8 @@ pub fn spawn_asr_translate_pipeline(
         let (translate_tx, translate_rx) = std::sync::mpsc::channel::<TranslationRequest>();
         let worker_wake = on_wake.clone();
         // Not joined: it finishes the sentence in hand, then ends once `translate_tx` is dropped.
-        let _worker = spawn_translation_worker(translator, translate_rx, event_tx.clone(), move || {
+        let drafts = Drafts::default();
+        let _worker = spawn_translation_worker(translator, translate_rx, drafts.clone(), event_tx.clone(), move || {
             worker_wake()
         });
 
@@ -239,6 +328,15 @@ pub fn spawn_asr_translate_pipeline(
         let mut in_speech = false;
         let mut silence_frames = 0usize;
         let mut last_partial = String::new();
+        let mut last_drafted: Option<String> = None;
+        // Offers a draft of the sentence being spoken when it has grown enough (Android's rule).
+        let offer_draft = |text: &str, last_drafted: &mut Option<String>| {
+            let lang = source_mode.fixed().unwrap_or_else(|| lang_det.detect(text));
+            if should_draft(text, last_drafted.as_deref(), lang) {
+                drafts.offer(text.to_string(), lang);
+                *last_drafted = Some(text.to_string());
+            }
+        };
 
         while running.load(Ordering::Relaxed) {
             match audio_rx.blocking_recv() {
@@ -271,6 +369,7 @@ pub fn spawn_asr_translate_pipeline(
                     let trimmed = partial.trim().to_string();
                     if !trimmed.is_empty() && trimmed != last_partial {
                         last_partial = trimmed.clone();
+                        offer_draft(&trimmed, &mut last_drafted);
                         let _ = event_tx.send(PipelineEvent::Partial(trimmed));
                         on_wake();
                     }
@@ -279,7 +378,7 @@ pub fn spawn_asr_translate_pipeline(
                     asr.accept_waveform(&frame);
                     asr.decode_all_ready();
 
-                    let is_ep = asr.is_endpoint() || silence_frames >= 22; // ~700ms silence
+                    let is_ep = asr.is_endpoint() || silence_frames >= 16; // ~500ms silence
                     if is_ep {
                         asr.input_finished();
                         asr.decode_all_ready();
@@ -288,6 +387,8 @@ pub fn spawn_asr_translate_pipeline(
                         in_speech = false;
                         silence_frames = 0;
                         last_partial.clear();
+                        last_drafted = None;
+                        drafts.end_sentence();
                         asr.reset();
                         if let Some(v) = vad.as_mut() {
                             v.reset();
@@ -319,6 +420,7 @@ pub fn spawn_asr_translate_pipeline(
                         let trimmed = partial.trim().to_string();
                         if !trimmed.is_empty() && trimmed != last_partial {
                             last_partial = trimmed.clone();
+                            offer_draft(&trimmed, &mut last_drafted);
                             let _ = event_tx.send(PipelineEvent::Partial(trimmed));
                             on_wake();
                         }
@@ -654,8 +756,8 @@ impl SherpaStreamingZipformer {
         config.decoding_method = c_method.as_ptr();
         config.enable_endpoint = 1;
         config.rule1_min_trailing_silence = 2.4;
-        config.rule2_min_trailing_silence = 0.8;
-        config.rule3_min_utterance_length = 20.0;
+        config.rule2_min_trailing_silence = 0.6;
+        config.rule3_min_utterance_length = 12.0;
 
         let recognizer = unsafe { fn_create_recognizer(&config) };
         if recognizer.is_null() {
@@ -775,11 +877,13 @@ mod tests {
 
     impl TextEngine for FakeEngine {
         fn translate(&mut self, text: &str, mode: TranslateMode) -> Result<String, CoreError> {
-            assert_eq!(mode, TranslateMode::Final, "the desktop translates finished sentences only");
             if text == "boom" {
                 return Err(CoreError::Inference("boom".into()));
             }
-            Ok(format!("vi[{}]:{text}", self.0.code()))
+            match mode {
+                TranslateMode::Final => Ok(format!("vi[{}]:{text}", self.0.code())),
+                TranslateMode::Draft => Ok(format!("draft[{}]:{text}", self.0.code())),
+            }
         }
     }
 
@@ -801,7 +905,7 @@ mod tests {
         let translator = NmtTranslator::new(fake_loader(), Duration::from_secs(60), None);
         let (req_tx, req_rx) = std_mpsc::channel();
         let (ev_tx, ev_rx) = std_mpsc::channel();
-        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        let handle = spawn_translation_worker(translator, req_rx, Drafts::default(), ev_tx, || {});
 
         req_tx.send((1, "你好".to_string(), SourceLang::Zh)).unwrap();
         req_tx.send((2, "hello".to_string(), SourceLang::En)).unwrap();
@@ -818,13 +922,72 @@ mod tests {
     }
 
     #[test]
+    fn should_draft_follows_android() {
+        // English: 3 words to start, then every 2 new words.
+        assert!(!should_draft("hello there", None, SourceLang::En));
+        assert!(should_draft("hello there friend", None, SourceLang::En));
+        assert!(!should_draft("hello there friend how", Some("hello there friend"), SourceLang::En));
+        assert!(should_draft("hello there friend how are", Some("hello there friend"), SourceLang::En));
+        // Chinese: 4 characters to start, then every 3 new ones.
+        assert!(!should_draft("今天天", None, SourceLang::Zh));
+        assert!(should_draft("今天天气", None, SourceLang::Zh));
+        assert!(!should_draft("今天天气很好", Some("今天天气"), SourceLang::Zh));
+        assert!(should_draft("今天天气非常好", Some("今天天气"), SourceLang::Zh));
+        assert!(!should_draft("   ", None, SourceLang::Zh));
+    }
+
+    fn recv_draft(rx: &std_mpsc::Receiver<PipelineEvent>) -> String {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)).expect("a DraftTranslated event") {
+                PipelineEvent::DraftTranslated(t) => return t,
+                _ => continue,
+            }
+        }
+    }
+
+    #[test]
+    fn worker_translates_the_latest_draft_in_draft_mode() {
+        let translator = NmtTranslator::new(fake_loader(), Duration::from_secs(60), None);
+        let (req_tx, req_rx) = std_mpsc::channel::<TranslationRequest>();
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let drafts = Drafts::default();
+        let handle = spawn_translation_worker(translator, req_rx, drafts.clone(), ev_tx, || {});
+
+        drafts.offer("今天天气".to_string(), SourceLang::Zh);
+        assert_eq!(recv_draft(&ev_rx), "draft[ZH]:今天天气");
+
+        drop(req_tx);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn a_final_sentence_discards_its_pending_draft() {
+        let translator = NmtTranslator::new(fake_loader(), Duration::from_secs(60), None);
+        let drafts = Drafts::default();
+        // Offered, then the sentence ends before the worker gets to it: the draft is dropped, never shown.
+        drafts.offer("今天天气".to_string(), SourceLang::Zh);
+        drafts.end_sentence();
+        let (req_tx, req_rx) = std_mpsc::channel::<TranslationRequest>();
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let handle = spawn_translation_worker(translator, req_rx, drafts.clone(), ev_tx, || {});
+        req_tx.send((1, "今天天气很好".to_string(), SourceLang::Zh)).unwrap();
+        assert_eq!(recv_translated(&ev_rx), (1, Ok("vi[ZH]:今天天气很好".to_string())));
+        drop(req_tx);
+        handle.join().unwrap();
+        assert!(
+            !ev_rx.try_iter().any(|e| matches!(e, PipelineEvent::DraftTranslated(_))),
+            "no draft after the sentence ended"
+        );
+    }
+
+    #[test]
     fn worker_reports_a_failed_model_load() {
         let loader: EngineLoader =
             Arc::new(|_| Err(CoreError::ModelFiles("nmt/opus-zh-vi/meta.json: missing".into())));
         let translator = NmtTranslator::new(loader, Duration::from_secs(60), None);
         let (req_tx, req_rx) = std_mpsc::channel();
         let (ev_tx, ev_rx) = std_mpsc::channel();
-        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        let handle = spawn_translation_worker(translator, req_rx, Drafts::default(), ev_tx, || {});
         req_tx.send((7, "你好".to_string(), SourceLang::Zh)).unwrap();
         let (id, result) = recv_translated(&ev_rx);
         assert_eq!(id, 7);
@@ -850,7 +1013,7 @@ mod tests {
         let translator = NmtTranslator::new(loader, Duration::from_secs(60), None);
         let (req_tx, req_rx) = std_mpsc::channel();
         let (ev_tx, ev_rx) = std_mpsc::channel();
-        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        let handle = spawn_translation_worker(translator, req_rx, Drafts::default(), ev_tx, || {});
 
         let start = std::time::Instant::now();
         for id in 0..20 {
@@ -909,7 +1072,7 @@ mod tests {
             Some(loading_listener(ev_tx.clone(), Arc::new(|| {}))),
         );
         let (req_tx, req_rx) = std_mpsc::channel();
-        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        let handle = spawn_translation_worker(translator, req_rx, Drafts::default(), ev_tx, || {});
         let sentences = [
             (1, "今天天气很好，我们去公园散步吧。", SourceLang::Zh),
             (2, "The weather is nice today, let's go for a walk in the park.", SourceLang::En),

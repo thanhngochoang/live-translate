@@ -53,6 +53,8 @@ pub struct SharedOverlayState {
     pub blocks: Vec<SubtitleBlock>,
     pub history: Vec<SubtitleBlock>,
     pub partial: Option<String>,
+    /// Draft translation of [`Self::partial`], replaced by the sentence's translation once it ends.
+    pub partial_translation: Option<String>,
     /// The language whose translation model is loading, if any.
     pub loading_model: Option<SourceLang>,
     pub capture_warning: Option<String>,
@@ -71,6 +73,12 @@ impl SharedOverlayState {
         match ev {
             PipelineEvent::Partial(p) => {
                 self.partial = Some(p);
+            }
+            PipelineEvent::DraftTranslated(t) => {
+                // A draft that lands after its sentence ended (no partial on screen) is stale.
+                if self.partial.is_some() {
+                    self.partial_translation = Some(t);
+                }
             }
             PipelineEvent::Warning(w) => {
                 self.capture_warning = Some(w);
@@ -96,6 +104,7 @@ impl SharedOverlayState {
             }
             PipelineEvent::Utterance(u) => {
                 self.partial = None;
+                self.partial_translation = None;
                 self.capture_warning = None;
                 let block = SubtitleBlock {
                     id: u.id,
@@ -125,6 +134,7 @@ impl SharedOverlayState {
     fn on_session_stopped(&mut self) {
         self.is_capturing = false;
         self.partial = None;
+        self.partial_translation = None;
         self.loading_model = None;
         for b in self.blocks.iter_mut().chain(self.history.iter_mut()) {
             if b.kind == UtteranceKind::Speech && b.translation_text.is_none() && !b.failed {
@@ -169,6 +179,7 @@ impl VoiceTransApp {
             blocks: Vec::new(),
             history: Vec::new(),
             partial: None,
+            partial_translation: None,
             loading_model: None,
             capture_warning: None,
             float_visible: true,
@@ -771,6 +782,7 @@ impl VoiceTransApp {
                                 st.blocks.clear();
                                 st.history.clear();
                                 st.partial = None;
+                                st.partial_translation = None;
                             }
                         }
                     });
@@ -1180,6 +1192,7 @@ impl VoiceTransApp {
                         st.blocks.clear();
                         st.history.clear();
                         st.partial = None;
+                        st.partial_translation = None;
                     }
                     self.export_notice = None;
                 }
@@ -1264,6 +1277,9 @@ impl VoiceTransApp {
                                         .size(13.0)
                                         .color(ACCENT_SOFT),
                                 );
+                                if let Some(t) = &snapshot.partial_translation {
+                                    ui.label(RichText::new(t).italics().size(13.0).color(TEXT_SECONDARY));
+                                }
                             }
                         }
                     });
@@ -1380,15 +1396,32 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                         render_block(ui, block, &snapshot.config, snapshot.loading_model);
                     }
                     if let Some(p) = &snapshot.partial {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(p)
-                                    .italics()
-                                    .size(snapshot.config.text_size * 0.65)
-                                    .color(TEXT_SECONDARY),
-                            )
-                            .wrap(),
-                        );
+                        if snapshot.config.mode != OverlayMode::TranslationOnly {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(p)
+                                        .italics()
+                                        .size(snapshot.config.text_size * 0.65)
+                                        .color(TEXT_SECONDARY),
+                                )
+                                .wrap(),
+                            );
+                        }
+                        // Draft translation of the sentence still being spoken.
+                        if let (Some(t), true) = (
+                            &snapshot.partial_translation,
+                            snapshot.config.mode != OverlayMode::SourceOnly,
+                        ) {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(t)
+                                        .italics()
+                                        .size(snapshot.config.text_size * 0.8)
+                                        .color(TEXT_PRIMARY),
+                                )
+                                .wrap(),
+                            );
+                        }
                     }
                 }
             });
@@ -1615,6 +1648,7 @@ mod tests {
             monitors: Vec::new(),
             pending_position: None,
             hwnd_initialized: false,
+            partial_translation: None,
         }
     }
 
@@ -1657,6 +1691,28 @@ mod tests {
         assert!(!row(10).failed);
         assert!(row(11).failed && row(12).failed, "pending rows must not wait forever");
         assert!(st.blocks.iter().all(|b| b.translation_text.is_some() || b.failed));
+    }
+
+    #[test]
+    fn draft_translation_follows_the_sentence_being_spoken() {
+        let mut st = state();
+        // A draft without a partial on screen (late, from a finished sentence) is not shown.
+        st.apply_pipeline_event(PipelineEvent::DraftTranslated("muộn".into()));
+        assert_eq!(st.partial_translation, None);
+
+        st.apply_pipeline_event(PipelineEvent::Partial("今天天气".into()));
+        st.apply_pipeline_event(PipelineEvent::DraftTranslated("Hôm nay trời".into()));
+        assert_eq!(st.partial_translation.as_deref(), Some("Hôm nay trời"));
+
+        // The finished sentence replaces the draft.
+        st.apply_pipeline_event(utterance(1, "今天天气很好"));
+        assert_eq!(st.partial, None);
+        assert_eq!(st.partial_translation, None);
+
+        st.apply_pipeline_event(PipelineEvent::Partial("明天".into()));
+        st.apply_pipeline_event(PipelineEvent::DraftTranslated("Ngày mai".into()));
+        st.on_session_stopped();
+        assert_eq!(st.partial_translation, None);
     }
 
     #[test]
