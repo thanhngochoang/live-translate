@@ -267,18 +267,15 @@ jobs:
 
   publish-release:
     name: Publish Release (Keep Latest 2)
-    needs: [android, windows, linux, macos]
-    # Publish even when the macOS job fails or is cancelled (macOS arm64 runners are
-    # sometimes unavailable); the macOS zip is then left out of the release.
-    if: >-
-      always() &&
-      needs.android.result == 'success' &&
-      needs.windows.result == 'success' &&
-      needs.linux.result == 'success' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
+    # macOS is not in `needs`: macOS arm64 runners are sometimes unavailable, and the
+    # release must not wait on them. The "Wait for the macOS app" step gives the macOS
+    # job 3 minutes to get a runner; if it has none, the release goes out without it.
+    needs: [android, windows, linux]
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -288,9 +285,51 @@ jobs:
         with:
           path: release-assets
 
+      - name: Wait for the macOS app (3 minutes for a runner)
+        id: mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_NAME: macOS App (Rust + Swift Core)
+          API: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
+        run: |
+          START=$(date +%s)
+          OK=false
+          while :; do
+            JOB=$(gh api "$API" --paginate --jq ".jobs[] | select(.name == \"$JOB_NAME\")" | head -n 1)
+            if [ -z "$JOB" ]; then REASON="macOS job not found"; break; fi
+            STATUS=$(jq -r '.status' <<<"$JOB")
+            CONCLUSION=$(jq -r '.conclusion // ""' <<<"$JOB")
+            CREATED=$(date -d "$(jq -r '.created_at' <<<"$JOB")" +%s)
+            NOW=$(date +%s)
+            echo "macOS job: status=$STATUS conclusion=$CONCLUSION"
+            if [ "$STATUS" = completed ]; then
+              if [ "$CONCLUSION" = success ]; then OK=true; else REASON="macOS job $CONCLUSION"; fi
+              break
+            elif [ "$STATUS" != in_progress ] && [ $((NOW - CREATED)) -ge 180 ]; then
+              REASON="no macOS runner within 3 minutes"
+              break
+            elif [ $((NOW - START)) -ge 3600 ]; then
+              REASON="macOS job still running after 60 minutes"
+              break
+            fi
+            sleep 20
+          done
+          echo "ok=$OK" >> "$GITHUB_OUTPUT"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+          if [ "$OK" != true ]; then echo "::warning::Publishing without the macOS app: $REASON"; fi
+
+      - name: Download the macOS app
+        if: steps.mac.outputs.ok == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: voicetrans-macos-app
+          path: release-assets/voicetrans-macos-app
+
       - name: Create GitHub Release and prune older releases (keep 2)
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC_OK: ${{ steps.mac.outputs.ok }}
+          MAC_REASON: ${{ steps.mac.outputs.reason }}
         run: |
           TAG="v$(tr -d '[:space:]' < VERSION)-${{ github.run_number }}"
           mkdir -p upload
@@ -298,12 +337,11 @@ jobs:
           cp release-assets/voicetrans-windows-x64/VoiceTrans-Setup.exe upload/VoiceTrans-Windows-Setup.exe
           cp release-assets/voicetrans-windows-x64/VoiceTrans.exe upload/VoiceTrans-Windows.exe
           cp release-assets/voicetrans-linux-x64/VoiceTrans-Linux-x64.tar.gz upload/VoiceTrans-Linux-x64.tar.gz
-          NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, macOS .app, Linux)."
-          if [ "${{ needs.macos.result }}" = "success" ]; then
+          if [ "$MAC_OK" = true ]; then
             cp release-assets/voicetrans-macos-app/VoiceTrans-macOS.zip upload/VoiceTrans-macOS.zip
+            NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, macOS .app, Linux)."
           else
-            echo "::warning::macOS job result: ${{ needs.macos.result }}; publishing without the macOS app."
-            NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, Linux). The macOS app is missing from this release because the macOS job did not succeed (${{ needs.macos.result }})."
+            NOTES="Automated multi-platform build (Android APK, Windows Setup/Portable, Linux). No macOS app in this release: $MAC_REASON."
           fi
 
           gh release create "$TAG" upload/* \
