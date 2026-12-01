@@ -1,11 +1,15 @@
+#[cfg(target_os = "linux")]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use display_info::DisplayInfo;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(target_os = "linux")]
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::mpsc;
+#[cfg(target_os = "linux")]
 use voicetrans_core::audio::Resampler;
 use voicetrans_core::overlay::{MonitorInfo, MonitorRect};
 
@@ -135,6 +139,29 @@ pub fn configure_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// macOS: the sound playing on the machine (browser, Teams, players) through a Core Audio process tap. Never the
+/// microphone.
+#[cfg(target_os = "macos")]
+pub fn start_audio_capture(
+    running: Arc<AtomicBool>,
+    tx: mpsc::Sender<Vec<f32>>,
+) -> std::thread::JoinHandle<()> {
+    super::macos_audio::start_system_audio_capture(running, tx)
+}
+
+/// Why capture could not start, once, for the UI.
+#[cfg(target_os = "macos")]
+pub fn take_capture_error() -> Option<String> {
+    super::macos_audio::take_capture_error()
+}
+
+#[cfg(target_os = "linux")]
+pub fn take_capture_error() -> Option<String> {
+    None
+}
+
+/// Linux: the PipeWire/PulseAudio ".monitor" source (what is playing), else the default input.
+#[cfg(target_os = "linux")]
 pub fn start_audio_capture(
     running: Arc<AtomicBool>,
     tx: mpsc::Sender<Vec<f32>>,

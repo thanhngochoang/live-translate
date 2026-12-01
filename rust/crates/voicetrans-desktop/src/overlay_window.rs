@@ -524,6 +524,18 @@ impl eframe::App for VoiceTransApp {
             }
         }
 
+        // The capture could not start (e.g. macOS: no System Audio Recording permission): stop the session and say
+        // why, instead of listening to nothing.
+        if let Some(reason) = platform::take_capture_error() {
+            if capturing {
+                self.toggle_capture();
+            }
+            if let Ok(mut st) = self.shared.lock() {
+                st.capture_warning = Some(reason);
+            }
+            audio_updated = true;
+        }
+
         if audio_updated {
             ctx.request_repaint_of(self.float_viewport_id);
         }

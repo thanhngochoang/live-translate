@@ -4859,6 +4859,7 @@ name = "voicetrans-desktop"
 version = "0.2.0"
 dependencies = [
  "bzip2-rs",
+ "cc",
  "cpal",
  "directories",
  "display-info",

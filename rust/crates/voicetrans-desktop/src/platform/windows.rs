@@ -125,6 +125,11 @@ pub fn start_audio_capture(
     audio_wasapi::start_wasapi_loopback(running, tx)
 }
 
+/// WASAPI loopback reports nothing here.
+pub fn take_capture_error() -> Option<String> {
+    None
+}
+
 pub fn init_float_overlay_window(_ctx: &egui::Context, title: &str, locked: bool, opacity: f32) {
     unsafe {
         let wide: Vec<u16> = format!("{title}\0").encode_utf16().collect();

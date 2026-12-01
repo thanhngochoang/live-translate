@@ -246,8 +246,8 @@ jobs:
               <string>14.0</string>
               <key>NSHighResolutionCapable</key>
               <true/>
-              <key>NSMicrophoneUsageDescription</key>
-              <string>VoiceTrans needs audio input access to transcribe and translate speech.</string>
+              <key>NSAudioCaptureUsageDescription</key>
+              <string>VoiceTrans VI nghe âm thanh đang phát trên máy (trình duyệt, Teams, video) để làm phụ đề và dịch.</string>
           </dict>
           </plist>
           EOF

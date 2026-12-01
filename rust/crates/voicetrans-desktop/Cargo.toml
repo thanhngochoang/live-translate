@@ -44,5 +44,12 @@ features = [
 ]
 
 [target.'cfg(not(target_os = "windows"))'.dependencies]
-cpal = "0.15"
 display-info = "0.5"
+
+# Linux captures the PipeWire/PulseAudio monitor source; macOS uses a Core Audio process tap (build.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+cpal = "0.15"
+
+[build-dependencies]
+# Compiles the macOS system-audio helper (src/platform/macos_system_audio.m).
+cc = "1"

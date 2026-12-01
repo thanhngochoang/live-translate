@@ -4,6 +4,10 @@ use std::path::PathBuf;
 
 fn main() {
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "macos" {
+        build_macos_system_audio();
+        return;
+    }
     if target_os != "windows" {
         return;
     }
@@ -130,4 +134,18 @@ fn build_ico(images: &[(u8, Vec<u8>)]) -> Vec<u8> {
         ico.extend_from_slice(data);
     }
     ico
+}
+
+/// macOS: system audio capture through a Core Audio process tap (Objective-C, macOS 14.2+ SDK).
+fn build_macos_system_audio() {
+    let src = "src/platform/macos_system_audio.m";
+    println!("cargo:rerun-if-changed={src}");
+    cc::Build::new()
+        .file(src)
+        .flag("-fobjc-arc")
+        .flag("-fmodules")
+        .compile("vt_system_audio");
+    for framework in ["CoreAudio", "Foundation"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
 }
