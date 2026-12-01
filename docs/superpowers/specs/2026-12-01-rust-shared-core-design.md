@@ -2,6 +2,25 @@
 
 Date: 2026-12-01. Status: draft for approval.
 
+**Step 1 status (2026-12-01): done** on branch `agent/rust-core` (Tasks 0-9 of the step-1 plan; not yet merged into
+`main`). Android translates through `RustTranslator` -> UniFFI -> `voicetrans-core`; the Kotlin NMT and
+`onnxruntime-android` are deleted; the desktop app translates offline through the same core. Measured against the
+Kotlin baseline (Task 8 of `docs/superpowers/plans/2026-12-01-rust-core-step1-translation.md`):
+
+| Bar | Kotlin baseline (Task 0) | Rust | Limit |
+|---|---|---|---|
+| FLORES chrF++ NLLB (host, ORT 1.32) | 57.25 (Python) | 57.25 | >= 56.75 |
+| FLORES chrF++ OPUS (host, ORT 1.32) | 30.09 (Python) | 30.08 | >= 29.59 |
+| EN final / draft p50 (ms) | 4221 / 995 | 173 / 111 | <= 1.10 x baseline |
+| ZH final / draft p50 (ms) | 2775 / 278 | 40 / 18 | <= 1.10 x baseline |
+| RSS EN / ZH loaded (kB) | 826820 / 405760 | 803900 / 426004 | <= baseline + 51 200 |
+| release APK (bytes) | 61015940 | 62479643 (+1 463 703, before deleting Kotlin NMT) | <= baseline + 5 242 880 |
+
+Latency on the emulator varies between runs (EN final p50 173 ms in one run, 920 ms in a later one; both far below
+the Kotlin baseline; the final wrap-up runs gave EN 1110 and 682 ms, ZH 260 and 145 ms). The `text` helpers (`CjkFilter`, `SentenceSplitter`, `DisplayText`, `DraftPolicy`) were not
+ported in step 1: on Android only the session and the UI use them, so they move with the session in step 3. Step 1
+needed only the existing CJK-ratio language detector.
+
 ## Why
 
 The user wants one core, written once in Rust, that every platform calls, so behaviour is fixed in one place instead of

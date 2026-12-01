@@ -8,11 +8,11 @@ VoiceTrans VI: an offline Android app that captures English or Mandarin speech *
 
 ## Settled decisions (do not revisit)
 
-- Target devices are Samsung phones with Google Play Services. **ML Kit Translation is the translation engine.** The ONNX/OPUS-MT fallback is phase 2 and is not needed for the MVP.
+- Target devices are Samsung phones with Google Play Services. **Translation is offline NMT in the shared Rust core** (`rust/crates/voicetrans-core`): NLLB-600M (vocabulary trimmed to EN + VI, int8) for English, OPUS-MT zh-vi int8 for Chinese, into Vietnamese only (user decisions 2026-11-30 and 2026-12-01; this supersedes the earlier ML Kit decision).
 - The app is distributed as a local APK (adb or sideload), not through Google Play. **Models are not bundled in the APK** (changed 2026-11-21 at the user's request, replacing the earlier "bundled in assets" decision): the app downloads them on first run, see Models below.
 - Build only for `arm64-v8a`.
 - Additions beyond the README (decided 2026-11-07):
-  - The **translation target is user-selectable** (any ML Kit language, default `vi`). Source stays EN/ZH, because the ASR model supports only those two.
+  - The **translation target is Vietnamese only**. The source mode is Auto / EN / ZH with default ZH (the ASR model supports only EN and ZH).
   - The **UI language is switchable between Vietnamese and English** through per-app locales. All strings go in `res/values` (vi, default) and `res/values-en`.
   - **The audio source is sound playing on the phone (AudioPlaybackCapture via MediaProjection), not the microphone.** This replaces the README's `AudioRecord`/`VOICE_RECOGNITION` mic design. It needs `RECORD_AUDIO`, a fresh screen-capture consent each session, and a `mediaProjection` FGS that calls `startForeground` before `getMediaProjection`. Calls and DRM apps can't be captured.
   - The theme is **dark-first** with one accent color. The UI source of truth is `docs/design/ui-spec.md`, and the implementation plan is `docs/superpowers/plans/2026-11-07-voicetrans-android17-mvp.md` (target device: Android 17 / One UI 8.5).
@@ -99,7 +99,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 The pipeline runs on its own coroutine dispatcher, never on the main thread:
 
-Playback capture (16 kHz mono PCM16, about 100 ms chunks, converted to float [-1, 1]; originally the mic in the README) → Silero VAD → sherpa-onnx streaming Zipformer bilingual zh-en (int8) → `LanguageDetector` → `Translator` (ML Kit) → Compose subtitle UI
+Playback capture (16 kHz mono PCM16, about 100 ms chunks, converted to float [-1, 1]; originally the mic in the README) → Silero VAD → sherpa-onnx streaming Zipformer bilingual zh-en (int8) → `LanguageDetector` → `Translator` (`RustTranslator` → Rust core `NmtTranslator`) → Compose subtitle UI
 
 Key rules that span modules:
 - **Only `AsrEvent.Final` is translated.** `Partial` results are only displayed, in grey at the end of the list.
@@ -115,8 +115,8 @@ Planned modules: `app/`, `core/audio`, `core/model`, `feature/asr`, `feature/tra
 
 - **No model file is in the repo or the APK.** `app/src/main/assets/models/models.json` is the catalog (URL, SHA-256, size per file) and the only place for model URLs and checksums. The files are release assets of `thanhngochoang/image-generator-model` (tag in `"release"`). Never hard-code a model URL anywhere else.
 - **Android:** `core/model/ModelStore` downloads the `files` (ASR, VAD, tagging) and `nmt` (NLLB-600M with its vocabulary cut to English + Vietnamese, int8; OPUS zh-vi int8) groups into `filesDir/models` when the user taps Download on the first-run screen, verifies each SHA-256, and resumes interrupted downloads. The Live screen stays blocked until `ModelState.Ready`. Translation runs in the Rust core (`rust/crates/voicetrans-core`, `nmt::translator::NmtTranslator`) through the Kotlin adapter `RustTranslator` (UniFFI, `libvoicetrans_ffi.so`), which loads each language's engine lazily (first sentence, or at session start for a fixed source language) and releases it after 2 minutes idle or under memory pressure. Engines read absolute file paths (sherpa-onnx with a null `AssetManager`; the Rust core loads sherpa's bundled `libonnxruntime.so` by soname) and create their native objects on first use, so constructing them never needs the files. After the download the app works offline.
-- **Desktop:** `model_manager.rs` reads the same `models.json` (`files` group) and downloads missing files on first run.
-- **Tests and CI:** `scripts/fetch-models.sh` downloads the catalog into `build/models/` (override with `VOICETRANS_MODELS_DIR`); `TokenizerGoldenTest` reads the NMT tokenizer files from there, and CI runs the script before the unit tests. Instrumented tests get the models through `TestModels.dir()`, which downloads them in the same run.
+- **Desktop:** `model_manager.rs` reads the same `models.json` (`files` and `nmt` groups) and downloads missing files on first run. The desktop app translates offline through `voicetrans-core` (same engines as Android; no network translation).
+- **Tests and CI:** `scripts/fetch-models.sh` downloads the catalog into `build/models/` (override with `VOICETRANS_MODELS_DIR`); it fills the models for the Rust core tests (`cd rust && cargo test -p voicetrans-core`; tokenizer goldens in `app/src/test/resources/nmt/`) and the instrumented tests, and CI runs the script before the unit tests. Rust tests that need ONNX Runtime are `#[ignore]` and need `VOICETRANS_ORT_LIB` (path to a host `libonnxruntime` dylib/so); host tests read models from `VOICETRANS_MODELS_DIR`. Instrumented tests get the models through `TestModels.dir()`, which downloads them in the same run.
 - **Publishing a new model set:** `scripts/build-models.sh` rebuilds it from the original sources (`scripts/models-upstream.json`, `scripts/export-nmt.py`) into `build/models/`; `scripts/publish-models.py <tag> --upload` creates the release and rewrites `models.json`. Commit the regenerated goldens (`app/src/test/resources/nmt/`, `app/src/androidTest/assets/nmt/`) with it.
 
 ## Samsung / One UI
