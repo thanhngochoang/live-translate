@@ -47,12 +47,41 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
 
+      # The APK packs libvoicetrans_ffi.so (rust/crates/voicetrans-ffi), built by the cargoNdkBuild Gradle task.
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install cargo-ndk and the NDK
+        run: |
+          cargo install cargo-ndk --locked
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+
+      - name: Run Rust core and FFI tests
+        working-directory: rust
+        run: cargo test -p voicetrans-core -p voicetrans-ffi --features voicetrans-ffi/test-hooks
+
+      - name: Check the generated Kotlin bindings are current
+        run: |
+          scripts/gen-uniffi.sh
+          git diff --exit-code app/src/main/java/io/github/thanhngochoang/voicetrans/core/ffi
+          test -z "$(git status --porcelain -- app/src/main/java/io/github/thanhngochoang/voicetrans/core/ffi)"
+
       - name: Run unit tests and build Release APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }}
+
+      - name: Check 16 KB alignment of the native libraries
+        run: scripts/check-so-alignment.sh app/build/outputs/apk/release/app-release.apk
 
       - name: Show APK version
         run: |

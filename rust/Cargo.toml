@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/voicetrans-core",
     "crates/voicetrans-desktop",
+    "crates/voicetrans-ffi",
 ]
 
 [workspace.package]
