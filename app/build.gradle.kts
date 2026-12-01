@@ -15,6 +15,7 @@ val buildNumber = providers.gradleProperty("buildNumber").orNull?.toIntOrNull()
 android {
     namespace = "io.github.thanhngochoang.voicetrans"
     compileSdk = 37
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "io.github.thanhngochoang.voicetrans"
@@ -80,6 +81,7 @@ kotlin {
 dependencies {
     implementation(files("libs/sherpa-onnx-${libs.versions.sherpaOnnx.get()}.aar"))
     implementation(libs.onnxruntime.android)
+    implementation("${libs.jna.get()}@aar")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
@@ -117,4 +119,31 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+}
+
+// Rust core: rust/crates/voicetrans-ffi → build/rustJniLibs/arm64-v8a/libvoicetrans_ffi.so (loaded by the UniFFI
+// bindings in core/ffi), packed like any other jniLibs folder. Only the native-lib merge tasks depend on it, so
+// JVM unit tests and other JVM-only builds need no Rust toolchain. Cargo rebuilds incrementally, so the task
+// always runs (no declared outputs).
+val rustJniLibs = layout.buildDirectory.dir("rustJniLibs")
+val ndkDirectory = androidComponents.sdkComponents.ndkDirectory
+val cargoNdkBuild = tasks.register<Exec>("cargoNdkBuild") {
+    group = "build"
+    description = "Builds libvoicetrans_ffi.so for arm64-v8a with cargo-ndk."
+    workingDir = rootProject.file("rust")
+    // Local rustup installs; CI has cargo on PATH already.
+    val home = System.getProperty("user.home")
+    val pathDirs = listOf("/opt/homebrew/opt/rustup/bin", "$home/.cargo/bin").filter { File(it).isDirectory } +
+        System.getenv("PATH").orEmpty().split(File.pathSeparator).filter { it.isNotEmpty() }
+    environment("PATH", pathDirs.joinToString(File.pathSeparator))
+    val cargo = pathDirs.map { File(it, "cargo") }.firstOrNull { it.canExecute() }?.path ?: "cargo"
+    commandLine(
+        cargo, "ndk", "-t", "arm64-v8a", "--platform", "26", "-o", rustJniLibs.get().asFile.path,
+        "build", "--release", "-p", "voicetrans-ffi",
+    )
+    doFirst { environment("ANDROID_NDK_HOME", ndkDirectory.get().asFile.path) }
+}
+android.sourceSets.getByName("main").jniLibs.srcDir(rustJniLibs.get().asFile)
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach {
+    dependsOn(cargoNdkBuild)
 }

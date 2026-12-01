@@ -25,6 +25,7 @@ espresso = "3.7.0"
 androidxTestRunner = "1.7.0"
 onnxruntime = "1.28.0"
 sherpaOnnx = "2.0.1"        # app/libs/sherpa-onnx-2.0.1.aar; arm64-v8a .so LOAD segments aligned 0x4000 (16 KB)
+jna = "5.17.0"              # UniFFI Kotlin bindings of rust/crates/voicetrans-ffi (used as @aar)
 
 [libraries]
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
@@ -57,6 +58,7 @@ androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "a
 androidx-test-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espresso" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
