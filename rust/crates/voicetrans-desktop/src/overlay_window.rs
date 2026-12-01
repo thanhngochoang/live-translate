@@ -1346,6 +1346,8 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
         .frame(egui::Frame::none())
         .show(ctx, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            // Subtitle text is not selectable: a press on the float sub moves it.
+            ui.style_mut().interaction.selectable_labels = false;
             let frame_resp = frame_style.show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if let Some(warn) = &snapshot.capture_warning {
@@ -1363,7 +1365,7 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                     let status = if snapshot.is_capturing {
                         "Đang lắng nghe âm thanh hệ thống..."
                     } else {
-                        "VoiceTrans sẵn sàng — nhấn giữ chuột để di chuyển"
+                        float_sub_idle_hint(snapshot.config.is_locked)
                     };
                     ui.add(
                         egui::Label::new(
@@ -1391,6 +1393,9 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                 }
             });
 
+            #[cfg(not(target_os = "windows"))]
+            pointer_move(ctx, ui, frame_resp.response.rect, shared, snapshot.config.is_locked);
+
             // Auto-fit Float Sub window height so wrapped subtitles are never clipped
             let desired_h = (frame_resp.response.rect.height() + 2.0).clamp(86.0, 420.0);
             let current_size = ctx.input(|i| i.screen_rect().size());
@@ -1401,6 +1406,68 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                 )));
             }
         });
+}
+
+/// Hint shown on an empty float sub, matching how it moves on this platform.
+#[cfg(target_os = "windows")]
+fn float_sub_idle_hint(_locked: bool) -> &'static str {
+    "VoiceTrans sẵn sàng — nhấn giữ chuột để di chuyển"
+}
+
+/// Hint shown on an empty float sub, matching how it moves on this platform.
+#[cfg(not(target_os = "windows"))]
+fn float_sub_idle_hint(locked: bool) -> &'static str {
+    if locked {
+        "VoiceTrans sẵn sàng — mở khóa trong cửa sổ chính để di chuyển"
+    } else {
+        "VoiceTrans sẵn sàng — kéo để di chuyển"
+    }
+}
+
+/// macOS/Linux: the pointer to show over the float sub. Unlocked, it moves with a drag, so the move pointer
+/// shows while hovering or dragging. Locked, the window is click-through and the pointer is not ours.
+#[cfg(not(target_os = "windows"))]
+fn float_sub_cursor(locked: bool, hovered: bool, dragging: bool) -> Option<egui::CursorIcon> {
+    (!locked && (hovered || dragging)).then_some(egui::CursorIcon::Move)
+}
+
+/// macOS/Linux: drag the float sub with the pointer (no press-and-hold: Windows does that through a global mouse
+/// hook, which macOS only allows with the Accessibility permission). The OS moves the window
+/// (`ViewportCommand::StartDrag`); once the button is up, the new position is saved.
+#[cfg(not(target_os = "windows"))]
+fn pointer_move(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    shared: &Arc<Mutex<SharedOverlayState>>,
+    locked: bool,
+) {
+    let moving_id = egui::Id::new("float_sub_moving");
+    let moving = ctx.data(|d| d.get_temp::<bool>(moving_id)).unwrap_or(false);
+    let resp = ui.interact(rect, ui.id().with("float_sub_move"), egui::Sense::drag());
+    if let Some(icon) = float_sub_cursor(locked, resp.hovered(), resp.dragged() || moving) {
+        ctx.set_cursor_icon(icon);
+    }
+    if locked {
+        return;
+    }
+    if resp.drag_started() {
+        ctx.data_mut(|d| d.insert_temp(moving_id, true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    } else if moving && !ctx.input(|i| i.pointer.primary_down()) {
+        ctx.data_mut(|d| d.insert_temp(moving_id, false));
+        let outer = ctx.input(|i| i.viewport().outer_rect);
+        if let (Some(r), Ok(mut st)) = (outer, shared.lock()) {
+            st.config.overlay_position = MonitorBounds::save_position(
+                r.min.x.round() as i32,
+                r.min.y.round() as i32,
+                r.width().round() as i32,
+                r.height().round() as i32,
+                &st.monitors,
+            );
+            st.config.save();
+        }
+    }
 }
 
 /// Text shown where a sentence's translation will appear: the model is loading, or the sentence is queued.
@@ -1504,6 +1571,28 @@ fn render_block(
 #[allow(dead_code)]
 fn _keep_bilingual_lines_referenced() {
     let _ = BilingualLines::blocks(&[], 2);
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod pointer_move_tests {
+    use super::*;
+
+    #[test]
+    fn move_cursor_only_when_the_float_sub_can_move() {
+        // Unlocked: hovering shows the move pointer, dragging keeps it.
+        assert_eq!(float_sub_cursor(false, true, false), Some(egui::CursorIcon::Move));
+        assert_eq!(float_sub_cursor(false, false, true), Some(egui::CursorIcon::Move));
+        assert_eq!(float_sub_cursor(false, false, false), None);
+        // Locked (click-through): the pointer belongs to the window below.
+        assert_eq!(float_sub_cursor(true, true, false), None);
+        assert_eq!(float_sub_cursor(true, false, true), None);
+    }
+
+    #[test]
+    fn idle_hint_matches_how_the_float_sub_moves() {
+        assert_eq!(float_sub_idle_hint(false), "VoiceTrans sẵn sàng — kéo để di chuyển");
+        assert_eq!(float_sub_idle_hint(true), "VoiceTrans sẵn sàng — mở khóa trong cửa sổ chính để di chuyển");
+    }
 }
 
 #[cfg(test)]
