@@ -22,13 +22,24 @@ class OverlayGestureDetectorTest {
         assertEquals(emptyList<String>(), events)
     }
 
-    @Test fun quickDrag_reportsOffsetsFromTheDownPoint_notIncrements() {
+    /** README rule: the caption box moves only after a press-and-hold, locked or not. */
+    @Test fun quickDrag_withoutHold_isIgnored() {
         detector.onDown(100f, 1000f, 0)
-        assertTrue(detector.onMove(103f, 985f, 8).not()) // within slop: not a drag yet
-        assertTrue(detector.onMove(106f, 970f, 16))
-        assertTrue(detector.onMove(109f, 955f, 24))
-        detector.onUp(109f, 955f, 32)
-        assertEquals(listOf("start", "to(6,-30)", "to(9,-45)", "to(9,-45)", "end"), events)
+        assertFalse(detector.onMove(103f, 985f, 8)) // within slop
+        assertFalse(detector.onMove(106f, 970f, 16)) // beyond slop before the hold: cancelled
+        assertFalse(detector.onMove(109f, 955f, 24))
+        detector.onLongPressTimeout(500)
+        detector.onUp(109f, 955f, 600)
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test fun holdThenDrag_reportsOffsetsFromTheDownPoint_notIncrements() {
+        detector.onDown(100f, 1000f, 0)
+        detector.onLongPressTimeout(500)
+        assertTrue(detector.onMove(106f, 970f, 516))
+        assertTrue(detector.onMove(109f, 955f, 524))
+        detector.onUp(109f, 955f, 532)
+        assertEquals(listOf("longPress", "start", "to(6,-30)", "to(9,-45)", "to(9,-45)", "end"), events)
     }
 
     @Test fun holdThenDrag_hapticThenDrag_noControls() {
@@ -55,26 +66,28 @@ class OverlayGestureDetectorTest {
         assertEquals(listOf("longPress", "controls"), events)
     }
 
-    @Test fun timeoutAfterDragStarted_isIgnored() {
+    @Test fun timeoutAfterASwipe_isIgnored() {
         detector.onDown(100f, 1000f, 0)
         detector.onMove(100f, 900f, 50)
         detector.onLongPressTimeout(500)
         detector.onUp(100f, 900f, 700)
-        assertEquals(listOf("start", "to(0,-100)", "to(0,-100)", "end"), events)
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test fun releasePointBeyondLastMove_isApplied() {
         detector.onDown(100f, 1000f, 0)
-        detector.onMove(100f, 950f, 8)
-        detector.onUp(90f, 900f, 16) // the last MOVE was short of where the finger lifted
-        assertEquals(listOf("start", "to(0,-50)", "to(-10,-100)", "end"), events)
+        detector.onLongPressTimeout(500)
+        detector.onMove(100f, 950f, 508)
+        detector.onUp(90f, 900f, 516) // the last MOVE was short of where the finger lifted
+        assertEquals(listOf("longPress", "start", "to(0,-50)", "to(-10,-100)", "end"), events)
     }
 
     @Test fun cancelWhileDragging_endsDrag() {
         detector.onDown(100f, 1000f, 0)
-        detector.onMove(100f, 900f, 50)
+        detector.onLongPressTimeout(500)
+        detector.onMove(100f, 900f, 550)
         detector.onCancel()
-        assertEquals(listOf("start", "to(0,-100)", "end"), events)
+        assertEquals(listOf("longPress", "start", "to(0,-100)", "end"), events)
         assertFalse(detector.isDragging)
     }
 

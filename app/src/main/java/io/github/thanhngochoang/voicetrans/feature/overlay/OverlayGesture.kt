@@ -16,9 +16,10 @@ import kotlin.math.hypot
  * window's own movement back into the drag (the box oscillates and drifts). Drags are therefore reported as the
  * offset from the down point, and the controller places the window at its start position plus that offset.
  *
- * - Move beyond [touchSlop] before [longPressMs]: drag.
+ * README rule, the same on every platform: the box moves only after a press-and-hold, locked or not.
  * - Hold [longPressMs]: [Listener.onLongPress] (haptic), then a move beyond slop drags (no controls), and a release
  *   shows the control row.
+ * - Move beyond [touchSlop] before [longPressMs]: nothing (the press is dropped).
  * - Tap: nothing.
  */
 /** Hold time before a press counts as a long-press (spec: 500 ms). */
@@ -44,7 +45,10 @@ internal class OverlayGestureDetector(
     private var downY = 0f
     private var downTime = 0L
 
-    /** When locked, quick swipes are ignored; only press-and-hold transitions into dragging. */
+    /**
+     * Locked (click-through) or not. A press-and-hold is needed to drag in both modes, so this no longer changes
+     * the gestures; it is kept for the controller that sets it.
+     */
     var isLocked: Boolean = false
 
     val isDragging: Boolean get() = state == State.DRAGGING
@@ -67,10 +71,10 @@ internal class OverlayGestureDetector(
                 onLongPressTimeout(eventTime)
                 return false
             }
-            if (isLocked && state == State.PRESSED) {
+            if (state == State.PRESSED) {
                 onLongPressTimeout(eventTime)
                 if (state == State.PRESSED) {
-                    state = State.IDLE
+                    state = State.IDLE // moved before the hold completed: not a move
                     return false
                 }
             }

@@ -273,7 +273,22 @@ class OverlayControllerTest {
         assertTrue("final x ${finalParams.x} should be $expectedX +-${slop + 2} (start $startX)", kotlin.math.abs(finalParams.x - expectedX) <= slop + 2)
     }
 
-    @Test fun fastDrag_windowTracksFingerWithoutOscillation() = fastDragAndCheck(holdMs = 0)
+    /** README rule: without a press-and-hold first, a swipe over the caption box does not move it. */
+    @Test fun quickSwipe_withoutHold_doesNotMove() {
+        val (cx, cy, _) = showSetupBox()
+        val startX = params.x
+        val startY = params.y
+        val downTime = android.os.SystemClock.uptimeMillis()
+        inject(android.view.MotionEvent.ACTION_DOWN, cx, cy, downTime)
+        for (i in 1..30) {
+            inject(android.view.MotionEvent.ACTION_MOVE, cx + 3f * i, cy - 15f * i, downTime)
+            Thread.sleep(8)
+        }
+        inject(android.view.MotionEvent.ACTION_UP, cx + 90f, cy - 450f, downTime)
+        Thread.sleep(300)
+        assertEquals(startY, params.y)
+        assertEquals(startX, params.x)
+    }
 
     @Test fun fastLongPressThenDrag_tracksFinger() = fastDragAndCheck(holdMs = 600)
 
