@@ -31,7 +31,7 @@
     <string name="overlay_capture_blocked">App này không cho phép thu âm thanh — thử app YouTube, Chrome hoặc Samsung Internet</string>
     <string name="overlay_close">Đóng phụ đề</string>
     <string name="overlay_exit_app">Thoát app</string>
-    <string name="overlay_drag_hint">Kéo để di chuyển</string>
+    <string name="overlay_drag_hint">Nhấn giữ rồi kéo để di chuyển</string>
     <string name="overlay_sample_1">Chào buổi sáng mọi người</string>
     <string name="overlay_sample_2">Hôm nay chúng ta họp về dự án</string>
 
@@ -153,7 +153,7 @@
     <string name="position_center">Giữa</string>
     <string name="position_bottom">Dưới</string>
     <string name="overlay_reset_position">Đặt lại vị trí</string>
-    <string name="overlay_position_helper">Hoặc kéo phụ đề trực tiếp: vị trí dọc và ngang được nhớ riêng.</string>
+    <string name="overlay_position_helper">Hoặc nhấn giữ phụ đề rồi kéo trực tiếp: vị trí dọc và ngang được nhớ riêng.</string>
     <string name="overlay_auto_hide">Tự ẩn khi im lặng</string>
     <string name="auto_hide_never">Không ẩn</string>
     <string name="auto_hide_seconds">%1$d giây</string>
