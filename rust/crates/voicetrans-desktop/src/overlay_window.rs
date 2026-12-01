@@ -420,7 +420,20 @@ impl VoiceTransApp {
     }
 }
 
+/// macOS/Linux: what each window is cleared to before egui paints. Fully transparent, so the float sub (a
+/// transparent window) shows exactly its frame at the user's opacity; the main window paints an opaque panel
+/// over it anyway. (Windows keeps eframe's default: there the float sub's opacity is the window's alpha.)
+#[cfg(not(target_os = "windows"))]
+fn viewport_clear_color() -> [f32; 4] {
+    [0.0; 4]
+}
+
 impl eframe::App for VoiceTransApp {
+    #[cfg(not(target_os = "windows"))]
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        viewport_clear_color()
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.is_capturing_flag.store(false, Ordering::SeqCst);
         platform::stop_hooks();
@@ -1619,6 +1632,13 @@ mod pointer_move_tests {
         // Locked (click-through): the pointer belongs to the window below.
         assert_eq!(float_sub_cursor(true, true, false), None);
         assert_eq!(float_sub_cursor(true, false, true), None);
+    }
+
+    #[test]
+    fn float_sub_backdrop_is_fully_transparent_so_the_opacity_slider_decides() {
+        // eframe's default clear colour is 70% opaque dark grey under every viewport; on macOS/Linux it would
+        // sit under the float sub's frame and make the opacity slider ineffective.
+        assert_eq!(viewport_clear_color()[3], 0.0);
     }
 
     #[test]
