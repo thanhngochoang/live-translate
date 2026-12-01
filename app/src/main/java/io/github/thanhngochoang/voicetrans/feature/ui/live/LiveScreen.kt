@@ -76,7 +76,7 @@ data class LiveUiState(
     val backgroundWarning: Boolean = false,
     val consentDenied: Boolean = false,
     val subtitleSizeSp: Int = 20,
-    val sourceMode: SourceMode = SourceMode.AUTO,
+    val sourceMode: SourceMode = SourceMode.DEFAULT,
     val loadingModel: SourceLang? = null,
 )
 

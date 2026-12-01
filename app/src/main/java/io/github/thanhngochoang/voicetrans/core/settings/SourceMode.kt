@@ -10,4 +10,10 @@ enum class SourceMode(val fixed: SourceLang?) {
     AUTO(null),
     EN(SourceLang.EN),
     ZH(SourceLang.ZH),
+    ;
+
+    companion object {
+        /** Initial value everywhere (stored setting default and UI placeholders). */
+        val DEFAULT = ZH
+    }
 }

@@ -25,7 +25,7 @@ data class SettingsUiState(
     val draftTranslation: Boolean = true,
     val versionName: String,
     val modelVersions: List<String>,
-    val sourceMode: SourceMode = SourceMode.AUTO,
+    val sourceMode: SourceMode = SourceMode.DEFAULT,
 )
 
 class SettingsActions(

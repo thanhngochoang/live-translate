@@ -54,7 +54,7 @@ class LiveViewModel @Inject constructor(
     override val sessionState = fromSession<SessionState>(SessionState.Idle) { it.state }
     override val captureWarning = fromSession<CaptureWarning?>(null) { it.captureWarning }
     override val engineState: StateFlow<EngineState> = translator.state
-    override val sourceMode = settings.sourceMode.stateIn(viewModelScope, SharingStarted.Eagerly, SourceMode.AUTO)
+    override val sourceMode = settings.sourceMode.stateIn(viewModelScope, SharingStarted.Eagerly, SourceMode.DEFAULT)
     override val loadingModel = fromSession<SourceLang?>(null) { it.loadingModel }
     override val consentExplainerSeen = settings.consentExplainerSeen.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     override val subtitleSizeSp = settings.subtitleSizeSp.stateIn(viewModelScope, SharingStarted.Eagerly, 20)

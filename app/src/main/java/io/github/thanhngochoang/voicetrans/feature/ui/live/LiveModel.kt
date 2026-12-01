@@ -10,7 +10,7 @@ import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-private val DEFAULT_SOURCE_MODE: StateFlow<SourceMode> = MutableStateFlow(SourceMode.AUTO)
+private val DEFAULT_SOURCE_MODE: StateFlow<SourceMode> = MutableStateFlow(SourceMode.DEFAULT)
 private val NO_LOADING_MODEL: StateFlow<SourceLang?> = MutableStateFlow(null)
 
 /** Asks for screen-capture consent. The handlers live in the implementation (registered in the activity's onCreate). */

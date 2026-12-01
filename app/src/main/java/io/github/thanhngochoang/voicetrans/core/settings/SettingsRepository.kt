@@ -60,7 +60,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     /** Which translation model a session uses: fixed (Chinese by default) or detected per sentence ([SourceMode.AUTO]). */
     val sourceMode: Flow<SourceMode> = dataStore.data.map { p ->
-        p[Keys.sourceMode]?.let { n -> SourceMode.entries.firstOrNull { it.name == n } } ?: SourceMode.ZH
+        p[Keys.sourceMode]?.let { n -> SourceMode.entries.firstOrNull { it.name == n } } ?: SourceMode.DEFAULT
     }
     suspend fun setSourceMode(mode: SourceMode) { dataStore.edit { it[Keys.sourceMode] = mode.name } }
 
