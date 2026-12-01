@@ -1347,7 +1347,11 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
         )));
     }
 
-    let hold_dragging = platform::is_hold_dragging();
+    #[cfg(not(target_os = "windows"))]
+    let hold_armed = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("float_sub_hold_armed"))).unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    let hold_armed = false;
+    let hold_dragging = platform::is_hold_dragging() || hold_armed;
     let bg_alpha = (snapshot.config.bg_opacity.clamp(0.1, 0.95) * 255.0) as u8;
     let border_color = if hold_dragging {
         ACCENT_SOFT
@@ -1440,7 +1444,11 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
             });
 
             #[cfg(not(target_os = "windows"))]
-            pointer_move(ctx, ui, frame_resp.response.rect, shared, snapshot.config.is_locked);
+            if hold_to_move(ctx, ui, frame_resp.response.rect, shared, snapshot.config.is_locked)
+                != hold_armed
+            {
+                ctx.request_repaint(); // redraw the frame highlight
+            }
 
             // Auto-fit Float Sub window height so wrapped subtitles are never clipped
             let desired_h = (frame_resp.response.rect.height() + 2.0).clamp(86.0, 420.0);
@@ -1466,54 +1474,173 @@ fn float_sub_idle_hint(locked: bool) -> &'static str {
     if locked {
         "VoiceTrans sẵn sàng — mở khóa trong cửa sổ chính để di chuyển"
     } else {
-        "VoiceTrans sẵn sàng — kéo để di chuyển"
+        "VoiceTrans sẵn sàng — nhấn giữ chuột để di chuyển"
     }
 }
 
-/// macOS/Linux: the pointer to show over the float sub. Unlocked, it moves with a drag, so the move pointer
-/// shows while hovering or dragging. Locked, the window is click-through and the pointer is not ours.
+/// macOS/Linux: the pointer over the float sub. It turns into the move pointer once a press has been held long
+/// enough to move the float sub (the README's press-and-hold rule), and stays normal otherwise.
 #[cfg(not(target_os = "windows"))]
-fn float_sub_cursor(locked: bool, hovered: bool, dragging: bool) -> Option<egui::CursorIcon> {
-    (!locked && (hovered || dragging)).then_some(egui::CursorIcon::Move)
+fn float_sub_cursor(armed: bool) -> Option<egui::CursorIcon> {
+    armed.then_some(egui::CursorIcon::Move)
 }
 
-/// macOS/Linux: drag the float sub with the pointer (no press-and-hold: Windows does that through a global mouse
-/// hook, which macOS only allows with the Accessibility permission). The OS moves the window
-/// (`ViewportCommand::StartDrag`); once the button is up, the new position is saved.
+/// What one frame of pointer input did to a press on the float sub.
 #[cfg(not(target_os = "windows"))]
-fn pointer_move(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HoldStep {
+    None,
+    /// The press was held still for 350 ms: the float sub can move now.
+    Arm,
+    /// The press ended; `moved` if it had been armed.
+    Release { moved: bool },
+}
+
+/// macOS/Linux press-and-hold, on the same state machine (and the same 350 ms / 6 px) as the Windows hook: a
+/// quick click or a swipe does nothing; holding still for 350 ms arms the move.
+#[cfg(not(target_os = "windows"))]
+struct HoldToMove {
+    sm: voicetrans_core::overlay::HoldDragStateMachine,
+    pressed: bool,
+    armed: bool,
+}
+
+#[cfg(not(target_os = "windows"))]
+impl HoldToMove {
+    fn new() -> Self {
+        Self { sm: voicetrans_core::overlay::HoldDragStateMachine::new(350, 6.0), pressed: false, armed: false }
+    }
+
+    fn armed(&self) -> bool {
+        self.armed
+    }
+
+    /// `down`: the primary button is down on the float sub; `pos`: pointer position; `now_ms`: a monotonic clock.
+    fn update(&mut self, down: bool, pos: (f32, f32), now_ms: u64) -> HoldStep {
+        use voicetrans_core::overlay::{HoldDragAction, HoldDragState};
+        let (x, y) = (pos.0.round() as i32, pos.1.round() as i32);
+        if down && !self.pressed {
+            self.pressed = true;
+            self.sm.on_down(x, y, 0, 0, now_ms);
+            return HoldStep::None;
+        }
+        if down {
+            if self.armed {
+                return HoldStep::None;
+            }
+            // `is_locked = true` is the state machine's hold-required mode: moving more than 6 px before 350 ms
+            // cancels the press.
+            let mut action = self.sm.on_move(x, y, now_ms, true);
+            if action == HoldDragAction::None && self.sm.state() == HoldDragState::Pressed {
+                action = self.sm.on_tick(now_ms);
+            }
+            if action == HoldDragAction::BeginDrag {
+                self.armed = true;
+                return HoldStep::Arm;
+            }
+            return HoldStep::None;
+        }
+        if self.pressed {
+            self.pressed = false;
+            let moved = self.armed;
+            self.armed = false;
+            self.sm.on_up();
+            return HoldStep::Release { moved };
+        }
+        HoldStep::None
+    }
+}
+
+/// Per-process press-and-hold state of the float sub (there is one float sub).
+#[cfg(not(target_os = "windows"))]
+#[derive(Default)]
+struct FloatSubMove {
+    hold: Option<HoldToMove>,
+    /// The OS took over the move: wait for the button to be seen up before a new press counts.
+    await_release: bool,
+    /// Last outer position seen, and since when it is unchanged, to save the position once the move settles.
+    last_pos: Option<(egui::Pos2, f64)>,
+    saved_pos: Option<egui::Pos2>,
+}
+
+/// macOS/Linux: press and hold the float sub for 350 ms, then drag to move it (README rule; Windows does the same
+/// through its global mouse hook). While armed the pointer is the move pointer and the frame is highlighted; the
+/// first drag after arming hands the move to the OS (`ViewportCommand::StartDrag`). The position is saved once
+/// the window stops moving. Locked (click-through), the window gets no pointer events on macOS (a global mouse
+/// hook needs the Accessibility permission), so it is moved after unlocking. Returns whether the move is armed.
+#[cfg(not(target_os = "windows"))]
+fn hold_to_move(
     ctx: &egui::Context,
     ui: &mut egui::Ui,
     rect: egui::Rect,
     shared: &Arc<Mutex<SharedOverlayState>>,
     locked: bool,
-) {
-    let moving_id = egui::Id::new("float_sub_moving");
-    let moving = ctx.data(|d| d.get_temp::<bool>(moving_id)).unwrap_or(false);
-    let resp = ui.interact(rect, ui.id().with("float_sub_move"), egui::Sense::drag());
-    if let Some(icon) = float_sub_cursor(locked, resp.hovered(), resp.dragged() || moving) {
-        ctx.set_cursor_icon(icon);
-    }
-    if locked {
-        return;
-    }
-    if resp.drag_started() {
-        ctx.data_mut(|d| d.insert_temp(moving_id, true));
-        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    } else if moving && !ctx.input(|i| i.pointer.primary_down()) {
-        ctx.data_mut(|d| d.insert_temp(moving_id, false));
-        let outer = ctx.input(|i| i.viewport().outer_rect);
-        if let (Some(r), Ok(mut st)) = (outer, shared.lock()) {
-            st.config.overlay_position = MonitorBounds::save_position(
-                r.min.x.round() as i32,
-                r.min.y.round() as i32,
-                r.width().round() as i32,
-                r.height().round() as i32,
-                &st.monitors,
-            );
-            st.config.save();
+) -> bool {
+    static STATE: std::sync::OnceLock<Mutex<FloatSubMove>> = std::sync::OnceLock::new();
+    let mut st = STATE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let hold = st.hold.get_or_insert_with(HoldToMove::new);
+    let resp = ui.interact(rect, ui.id().with("float_sub_hold"), egui::Sense::click_and_drag());
+    let (primary_down, pos, now) = ctx.input(|i| {
+        (i.pointer.primary_down(), i.pointer.interact_pos(), i.time)
+    });
+
+    let mut armed = false;
+    if !locked {
+        let down = primary_down && (hold.pressed || resp.is_pointer_button_down_on());
+        let p = pos.map(|p| (p.x, p.y)).unwrap_or_default();
+        let step = if st.await_release {
+            HoldStep::None
+        } else {
+            st.hold.as_mut().map(|h| h.update(down, p, (now * 1000.0) as u64)).unwrap_or(HoldStep::None)
+        };
+        let hold = st.hold.as_mut().expect("initialised above");
+        if step == HoldStep::None && hold.armed() && resp.drag_delta() != egui::Vec2::ZERO {
+            // Held long enough and now dragging: the OS moves the window from here on.
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            *hold = HoldToMove::new();
+            st.await_release = true;
+        }
+        armed = st.hold.as_ref().is_some_and(HoldToMove::armed);
+        if st.hold.as_ref().is_some_and(|h| h.pressed && !h.armed) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30)); // let the 350 ms elapse
         }
     }
+    if !primary_down {
+        st.await_release = false;
+    }
+    if let Some(icon) = float_sub_cursor(armed) {
+        ctx.set_cursor_icon(icon);
+    }
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("float_sub_hold_armed"), armed));
+
+    // Save the position once the window has stayed put for half a second after moving.
+    if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+        match st.last_pos {
+            Some((p, _)) if p != r.min => st.last_pos = Some((r.min, now)),
+            None => {
+                st.last_pos = Some((r.min, now));
+                st.saved_pos = Some(r.min);
+            }
+            Some((p, since)) if st.saved_pos != Some(p) && now - since > 0.5 => {
+                if let Ok(mut s) = shared.lock() {
+                    s.config.overlay_position = MonitorBounds::save_position(
+                        r.min.x.round() as i32,
+                        r.min.y.round() as i32,
+                        r.width().round() as i32,
+                        r.height().round() as i32,
+                        &s.monitors,
+                    );
+                    s.config.save();
+                }
+                st.saved_pos = Some(p);
+            }
+            _ => {}
+        }
+        if st.saved_pos != Some(r.min) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+    armed
 }
 
 /// Text shown where a sentence's translation will appear: the model is loading, or the sentence is queued.
@@ -1620,31 +1747,51 @@ fn _keep_bilingual_lines_referenced() {
 }
 
 #[cfg(all(test, not(target_os = "windows")))]
-mod pointer_move_tests {
+mod hold_to_move_tests {
     use super::*;
 
     #[test]
-    fn move_cursor_only_when_the_float_sub_can_move() {
-        // Unlocked: hovering shows the move pointer, dragging keeps it.
-        assert_eq!(float_sub_cursor(false, true, false), Some(egui::CursorIcon::Move));
-        assert_eq!(float_sub_cursor(false, false, true), Some(egui::CursorIcon::Move));
-        assert_eq!(float_sub_cursor(false, false, false), None);
-        // Locked (click-through): the pointer belongs to the window below.
-        assert_eq!(float_sub_cursor(true, true, false), None);
-        assert_eq!(float_sub_cursor(true, false, true), None);
+    fn holding_still_arms_the_move_after_350_ms() {
+        let mut h = HoldToMove::new();
+        assert_eq!(h.update(true, (100.0, 50.0), 0), HoldStep::None);
+        assert_eq!(h.update(true, (101.0, 51.0), 200), HoldStep::None);
+        assert!(!h.armed());
+        assert_eq!(h.update(true, (101.0, 51.0), 350), HoldStep::Arm);
+        assert!(h.armed());
+        assert_eq!(float_sub_cursor(h.armed()), Some(egui::CursorIcon::Move));
+        assert_eq!(h.update(true, (140.0, 80.0), 400), HoldStep::None, "armed: the OS moves the window now");
+        assert_eq!(h.update(false, (140.0, 80.0), 900), HoldStep::Release { moved: true });
+        assert!(!h.armed());
     }
 
     #[test]
-    fn float_sub_backdrop_is_fully_transparent_so_the_opacity_slider_decides() {
-        // eframe's default clear colour is 70% opaque dark grey under every viewport; on macOS/Linux it would
-        // sit under the float sub's frame and make the opacity slider ineffective.
-        assert_eq!(viewport_clear_color()[3], 0.0);
+    fn moving_before_the_hold_completes_never_moves() {
+        let mut h = HoldToMove::new();
+        h.update(true, (100.0, 50.0), 0);
+        h.update(true, (120.0, 50.0), 100); // swiped 20 px before 350 ms
+        assert_eq!(h.update(true, (120.0, 50.0), 500), HoldStep::None);
+        assert!(!h.armed());
+        assert_eq!(float_sub_cursor(h.armed()), None);
+        assert_eq!(h.update(false, (120.0, 50.0), 600), HoldStep::Release { moved: false });
+    }
+
+    #[test]
+    fn a_quick_click_does_nothing() {
+        let mut h = HoldToMove::new();
+        h.update(true, (10.0, 10.0), 0);
+        assert_eq!(h.update(false, (10.0, 10.0), 120), HoldStep::Release { moved: false });
+        assert!(!h.armed());
     }
 
     #[test]
     fn idle_hint_matches_how_the_float_sub_moves() {
-        assert_eq!(float_sub_idle_hint(false), "VoiceTrans sẵn sàng — kéo để di chuyển");
+        assert_eq!(float_sub_idle_hint(false), "VoiceTrans sẵn sàng — nhấn giữ chuột để di chuyển");
         assert_eq!(float_sub_idle_hint(true), "VoiceTrans sẵn sàng — mở khóa trong cửa sổ chính để di chuyển");
+    }
+
+    #[test]
+    fn float_sub_backdrop_is_fully_transparent_so_the_opacity_slider_decides() {
+        assert_eq!(viewport_clear_color()[3], 0.0);
     }
 }
 
