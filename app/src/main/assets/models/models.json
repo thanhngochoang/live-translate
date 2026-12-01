@@ -1,7 +1,7 @@
 {
   "version": 2,
   "release": "voicetrans-models-2026.11.30",
-  "note": "Written by scripts/publish-models.py. The Android app downloads \"files\" and \"nmt\" on first run; the desktop apps download \"files\". Original sources: scripts/models-upstream.json and scripts/export-nmt.py.",
+  "note": "Written by scripts/publish-models.py. Android and the desktop app both download \"files\" and \"nmt\" on first run. Original sources: scripts/models-upstream.json and scripts/export-nmt.py.",
   "archives": [],
   "files": [
     {

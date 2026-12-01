@@ -94,8 +94,8 @@ def main() -> None:
     catalog = {
         "version": 2,
         "release": tag,
-        "note": "Written by scripts/publish-models.py. The Android app downloads \"files\" and \"nmt\" on first run; "
-                "the desktop apps download \"files\". Original sources: scripts/models-upstream.json and scripts/export-nmt.py.",
+        "note": "Written by scripts/publish-models.py. Android and the desktop app both download \"files\" and \"nmt\" on first run. "
+                "Original sources: scripts/models-upstream.json and scripts/export-nmt.py.",
         "archives": [],
         "files": entries(SPEECH),
         "nmt": entries(NMT),
