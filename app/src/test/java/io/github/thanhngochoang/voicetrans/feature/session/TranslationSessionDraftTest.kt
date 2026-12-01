@@ -7,6 +7,7 @@ import io.github.thanhngochoang.voicetrans.core.audio.AudioSource
 import io.github.thanhngochoang.voicetrans.core.audio.PlaybackProbe
 import io.github.thanhngochoang.voicetrans.core.audio.PlaybackState
 import io.github.thanhngochoang.voicetrans.core.settings.SettingsRepository
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.feature.asr.AsrEngine
 import io.github.thanhngochoang.voicetrans.feature.asr.AsrEvent
 import io.github.thanhngochoang.voicetrans.feature.asr.AudioClassifier
@@ -19,6 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,7 +83,8 @@ class TranslationSessionDraftTest {
 
     private fun TestScope.session(
         translator: Translator,
-        settings: SettingsRepository = SettingsRepository(FakeDraftDataStore()),
+        // Drafts of either language: per-sentence detection (AUTO), not the app default (ZH).
+        settings: SettingsRepository = SettingsRepository(FakeDraftDataStore()).also { runBlocking { it.setSourceMode(SourceMode.AUTO) } },
         asrEvents: Map<Int, List<AsrEvent>> = emptyMap(),
         isMusic: Boolean = false,
     ): TranslationSession =

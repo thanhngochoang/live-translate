@@ -23,8 +23,6 @@ import io.github.thanhngochoang.voicetrans.feature.asr.SherpaAsrEngine
 import io.github.thanhngochoang.voicetrans.feature.asr.SherpaAudioClassifier
 import io.github.thanhngochoang.voicetrans.feature.translate.api.CjkRatioLanguageDetector
 import io.github.thanhngochoang.voicetrans.feature.translate.api.LanguageDetector
-import io.github.thanhngochoang.voicetrans.feature.translate.api.Translator
-import io.github.thanhngochoang.voicetrans.feature.translate.nmt.NmtTranslator
 import javax.inject.Singleton
 
 /** Hot shared file: keep edits additive. `ProjectionProvider` is bound in Task 7. */
@@ -32,8 +30,6 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 abstract class AppModule {
     @Binds abstract fun languageDetector(impl: CjkRatioLanguageDetector): LanguageDetector
-
-    @Binds abstract fun translator(impl: NmtTranslator): Translator
 
     @Binds abstract fun asrEngine(impl: SherpaAsrEngine): AsrEngine
 

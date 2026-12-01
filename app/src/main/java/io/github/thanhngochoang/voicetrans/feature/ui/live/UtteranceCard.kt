@@ -32,8 +32,15 @@ fun formatClock(ms: Long): String = "%d:%02d".format(ms / 60_000, ms / 1_000 % 6
 fun formatWallClock(epochMs: Long, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String =
     java.time.Instant.ofEpochMilli(epochMs).atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 
+/** "Translating…", or "Loading the English/Chinese model…" while that language's model loads. */
+fun pendingText(lang: SourceLang, loadingModel: SourceLang?): Int = when {
+    loadingModel != lang -> R.string.translating_placeholder
+    lang == SourceLang.EN -> R.string.loading_model_en
+    else -> R.string.loading_model_zh
+}
+
 @Composable
-fun UtteranceCard(u: Utterance, subtitleSizeSp: Int, compact: Boolean = false) {
+fun UtteranceCard(u: Utterance, subtitleSizeSp: Int, compact: Boolean = false, loadingModel: SourceLang? = null) {
     if (u.kind == UtteranceKind.MUSIC) {
         Text(
             stringResource(R.string.music_row, formatClock(u.endMs - u.timestampMs)),
@@ -64,7 +71,7 @@ fun UtteranceCard(u: Utterance, subtitleSizeSp: Int, compact: Boolean = false) {
         when {
             u.translationFailed -> Text(stringResource(R.string.translation_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             sameLanguage -> Unit // source equals target: no second line
-            u.translation == null -> Text(stringResource(R.string.translating_placeholder), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            u.translation == null -> Text(stringResource(pendingText(u.sourceLang, loadingModel)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> {
                 val clean = CjkFilter.purgeCjk(u.translation)
                 if (clean.any { it.isLetter() } && !CjkFilter.hasCjk(clean)) {

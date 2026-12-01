@@ -31,7 +31,7 @@
     <string name="overlay_capture_blocked">This app does not allow audio capture — try YouTube, Chrome or Samsung Internet</string>
     <string name="overlay_close">Close subtitles</string>
     <string name="overlay_exit_app">Quit app</string>
-    <string name="overlay_drag_hint">Drag to move</string>
+    <string name="overlay_drag_hint">Press and hold, then drag to move</string>
     <string name="overlay_sample_1">Good morning everyone</string>
     <string name="overlay_sample_2">Today we are meeting about the project</string>
 
@@ -101,8 +101,12 @@
     <string name="language_en">English</string>
     <string name="settings_translate_to">Translate to</string>
     <string name="settings_source_language">Source language</string>
-    <string name="settings_source_value">EN/ZH (auto-detected)</string>
-    <string name="settings_source_helper">The speech recognition model only supports English and Chinese</string>
+    <string name="settings_source_helper">Pick one language and the app loads only that translation model, which saves memory. Speech recognition supports English and Chinese only.</string>
+    <string name="source_mode_auto">Auto</string>
+    <string name="source_mode_en">English</string>
+    <string name="source_mode_zh">Chinese</string>
+    <string name="loading_model_en">Loading the English model…</string>
+    <string name="loading_model_zh">Loading the Chinese model…</string>
     <string name="settings_packs_header">Downloaded language packs</string>
     <string name="in_use">In use</string>
     <string name="delete_pack_desc">Delete pack %1$s</string>
@@ -149,7 +153,7 @@
     <string name="position_center">Middle</string>
     <string name="position_bottom">Bottom</string>
     <string name="overlay_reset_position">Reset position</string>
-    <string name="overlay_position_helper">Or drag the subtitle directly: portrait and landscape positions are remembered separately.</string>
+    <string name="overlay_position_helper">Or press and hold the subtitle, then drag it: portrait and landscape positions are remembered separately.</string>
     <string name="overlay_auto_hide">Hide when silent</string>
     <string name="auto_hide_never">Never</string>
     <string name="auto_hide_seconds">%1$d s</string>

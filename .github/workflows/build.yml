@@ -47,12 +47,48 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           echo "ANDROID_KEYSTORE_FILE=$KEYSTORE" >> "$GITHUB_ENV"
 
+      # The APK packs libvoicetrans_ffi.so (rust/crates/voicetrans-ffi), built by the cargoNdkBuild Gradle task.
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Install cargo-ndk and the NDK
+        run: |
+          cargo install cargo-ndk --locked --version 4.1.2
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358"
+
+      - name: Run Rust core and FFI tests
+        working-directory: rust
+        run: cargo test -p voicetrans-core -p voicetrans-ffi --features voicetrans-ffi/test-hooks
+
+      - name: Check the generated Kotlin bindings are current
+        run: |
+          scripts/gen-uniffi.sh
+          git diff --exit-code app/src/main/java/io/github/thanhngochoang/voicetrans/core/ffi
+          test -z "$(git status --porcelain -- app/src/main/java/io/github/thanhngochoang/voicetrans/core/ffi)"
+
       - name: Run unit tests and build Release APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew testDebugUnitTest assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }}
+
+      - name: Check 16 KB alignment of the native libraries
+        run: scripts/check-so-alignment.sh app/build/outputs/apk/release/app-release.apk
+
+      - name: Check the Rust core library is in the APK
+        run: |
+          if ! unzip -l app/build/outputs/apk/release/app-release.apk | grep -q 'lib/arm64-v8a/libvoicetrans_ffi.so'; then
+            echo "::error::lib/arm64-v8a/libvoicetrans_ffi.so is missing from app-release.apk (Rust core not packed)"
+            exit 1
+          fi
 
       - name: Show APK version
         run: |
@@ -87,14 +123,14 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop
+          workspaces: rust
 
       - name: Run unit tests
-        working-directory: desktop
-        run: cargo test --workspace
+        working-directory: rust
+        run: cargo test -p voicetrans-desktop -p voicetrans-ffi --features voicetrans-ffi/test-hooks
 
       - name: Build Windows release binary and installer
-        working-directory: desktop
+        working-directory: rust
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/models | Out-Null
@@ -108,7 +144,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: voicetrans-windows-x64
-          path: desktop/dist/
+          path: rust/dist/
           retention-days: 7
           if-no-files-found: error
 
@@ -130,14 +166,14 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop
+          workspaces: rust
 
       - name: Run unit tests
-        working-directory: desktop
-        run: cargo test --workspace
+        working-directory: rust
+        run: cargo test -p voicetrans-desktop -p voicetrans-ffi --features voicetrans-ffi/test-hooks
 
       - name: Build Linux release binary
-        working-directory: desktop
+        working-directory: rust
         run: |
           cargo build --release --bin voicetrans-desktop
           mkdir -p dist-linux/models
@@ -150,7 +186,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: voicetrans-linux-x64
-          path: desktop/VoiceTrans-Linux-x64.tar.gz
+          path: rust/VoiceTrans-Linux-x64.tar.gz
           retention-days: 7
           if-no-files-found: error
 
@@ -171,16 +207,16 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop
+          workspaces: rust
 
       - name: Run Rust unit tests and build macOS binary
-        working-directory: desktop
+        working-directory: rust
         run: |
-          cargo test --workspace
+          cargo test -p voicetrans-desktop -p voicetrans-ffi --features voicetrans-ffi/test-hooks
           cargo build --release --bin voicetrans-desktop
 
       - name: Package VoiceTrans VI.app (Rust)
-        working-directory: desktop
+        working-directory: rust
         run: |
           BUNDLE_DIR="dist-macos/VoiceTrans VI.app"
           rm -rf "$BUNDLE_DIR"
@@ -210,8 +246,8 @@ jobs:
               <string>14.0</string>
               <key>NSHighResolutionCapable</key>
               <true/>
-              <key>NSMicrophoneUsageDescription</key>
-              <string>VoiceTrans needs audio input access to transcribe and translate speech.</string>
+              <key>NSAudioCaptureUsageDescription</key>
+              <string>VoiceTrans VI nghe âm thanh đang phát trên máy (trình duyệt, Teams, video) để làm phụ đề và dịch.</string>
           </dict>
           </plist>
           EOF
@@ -225,7 +261,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: voicetrans-macos-app
-          path: desktop/dist-macos/VoiceTrans-macOS.zip
+          path: rust/dist-macos/VoiceTrans-macOS.zip
           retention-days: 7
           if-no-files-found: error
 

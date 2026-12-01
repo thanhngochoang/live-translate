@@ -39,10 +39,10 @@ macos/Engines/bin-m4/*.dylib*
 *.xcworkspace/
 
 # Rust / Desktop build artifacts
-desktop/target/
-desktop/dist/
-desktop/dist-linux/
-desktop/dist-macos/
+rust/target/
+rust/dist/
+rust/dist-linux/
+rust/dist-macos/
 
 # Agent local artifacts
 .agents/

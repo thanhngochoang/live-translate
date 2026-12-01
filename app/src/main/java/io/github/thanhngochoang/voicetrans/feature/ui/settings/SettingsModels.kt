@@ -1,6 +1,7 @@
 package io.github.thanhngochoang.voicetrans.feature.ui.settings
 
 import io.github.thanhngochoang.voicetrans.core.settings.OverlaySettings
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
 import io.github.thanhngochoang.voicetrans.core.settings.ThemeMode
 import io.github.thanhngochoang.voicetrans.feature.ui.AppLanguage
 import io.github.thanhngochoang.voicetrans.feature.ui.background.BackgroundStatus
@@ -24,6 +25,7 @@ data class SettingsUiState(
     val draftTranslation: Boolean = true,
     val versionName: String,
     val modelVersions: List<String>,
+    val sourceMode: SourceMode = SourceMode.DEFAULT,
 )
 
 class SettingsActions(
@@ -36,6 +38,7 @@ class SettingsActions(
     val onRequestBattery: () -> Unit,
     val onAutoStop: (Int) -> Unit,
     val onDraftTranslation: (Boolean) -> Unit = {},
+    val onSourceMode: (SourceMode) -> Unit = {},
     val onReopenBackgroundSetup: () -> Unit,
     val overlayControls: OverlayControls,
 )

@@ -1,0 +1,115 @@
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use voicetrans_core::overlay::{LineOrder, OverlayMode, SavedOverlayPosition};
+use voicetrans_core::translate::SourceMode;
+
+fn default_minimize_to_tray() -> bool {
+    true
+}
+
+/// Saved settings. Unknown fields (such as `target_lang` from before translation went offline, always into
+/// Vietnamese) are ignored, so an older file still loads.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub mode: OverlayMode,
+    pub line_order: LineOrder,
+    pub is_locked: bool,
+    pub text_size: f32,
+    pub bg_opacity: f32,
+    /// Language of the speech; Chinese unless the user picked otherwise.
+    #[serde(default)]
+    pub source_mode: SourceMode,
+    pub overlay_position: Option<SavedOverlayPosition>,
+    #[serde(default = "default_minimize_to_tray")]
+    pub minimize_to_tray_on_close: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            mode: OverlayMode::Bilingual,
+            line_order: LineOrder::SourceTop,
+            is_locked: false,
+            text_size: 24.0,
+            bg_opacity: 0.55,
+            source_mode: SourceMode::default(),
+            overlay_position: None,
+            minimize_to_tray_on_close: true,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn config_path() -> Option<PathBuf> {
+        ProjectDirs::from("io.github", "thanhngochoang", "VoiceTrans")
+            .map(|dirs| dirs.config_dir().join("config.json"))
+    }
+
+    pub fn load() -> Self {
+        let Some(path) = Self::config_path() else {
+            return Self::default();
+        };
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = Self::config_path() else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, json);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voicetrans_core::translate::{SourceLang, SourceMode};
+
+    #[test]
+    fn old_config_loads_with_zh_default() {
+        // A config written before offline translation: has target_lang, no source_mode.
+        let old = r#"{
+            "mode": "Bilingual",
+            "line_order": "SourceTop",
+            "is_locked": false,
+            "text_size": 24.0,
+            "bg_opacity": 0.55,
+            "target_lang": "ja",
+            "overlay_position": null,
+            "minimize_to_tray_on_close": true
+        }"#;
+        let cfg: AppConfig = serde_json::from_str(old).expect("old config must still load");
+        assert_eq!(cfg.source_mode, SourceMode::Zh);
+        assert_eq!(cfg.text_size, 24.0);
+        assert!(!serde_json::to_string(&cfg).unwrap().contains("target_lang"));
+    }
+
+    #[test]
+    fn source_mode_round_trips() {
+        let cfg = AppConfig {
+            source_mode: SourceMode::En,
+            ..AppConfig::default()
+        };
+        let back: AppConfig = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.source_mode, SourceMode::En);
+        assert_eq!(AppConfig::default().source_mode, SourceMode::Zh);
+    }
+
+    #[test]
+    fn source_mode_fixed_maps() {
+        assert_eq!(SourceMode::Auto.fixed(), None);
+        assert_eq!(SourceMode::En.fixed(), Some(SourceLang::En));
+        assert_eq!(SourceMode::Zh.fixed(), Some(SourceLang::Zh));
+        assert_eq!(SourceMode::default(), SourceMode::Zh);
+    }
+}

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.thanhngochoang.voicetrans.core.settings.SettingsRepository
+import io.github.thanhngochoang.voicetrans.core.settings.SourceMode
+import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
 import io.github.thanhngochoang.voicetrans.feature.session.CaptureWarning
 import io.github.thanhngochoang.voicetrans.feature.session.ExitReasonReporter
 import io.github.thanhngochoang.voicetrans.feature.session.SessionState
@@ -52,6 +54,8 @@ class LiveViewModel @Inject constructor(
     override val sessionState = fromSession<SessionState>(SessionState.Idle) { it.state }
     override val captureWarning = fromSession<CaptureWarning?>(null) { it.captureWarning }
     override val engineState: StateFlow<EngineState> = translator.state
+    override val sourceMode = settings.sourceMode.stateIn(viewModelScope, SharingStarted.Eagerly, SourceMode.DEFAULT)
+    override val loadingModel = fromSession<SourceLang?>(null) { it.loadingModel }
     override val consentExplainerSeen = settings.consentExplainerSeen.stateIn(viewModelScope, SharingStarted.Eagerly, true)
     override val subtitleSizeSp = settings.subtitleSizeSp.stateIn(viewModelScope, SharingStarted.Eagerly, 20)
     override val consentDenied = MutableStateFlow(false)
@@ -68,6 +72,8 @@ class LiveViewModel @Inject constructor(
     }
 
     fun onConsentDenied() { consentDenied.value = true }
+
+    override fun setSourceMode(mode: SourceMode) { viewModelScope.launch { settings.setSourceMode(mode) } }
 
     override suspend fun markExplainerSeen() = settings.setConsentExplainerSeen(true)
 

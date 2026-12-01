@@ -83,7 +83,7 @@ fun AppRoot(
                         onTheme = vm2::setTheme, onSubtitleSize = vm2::setSubtitleSize, onOverlay = vm2::updateOverlay,
                         onRequestOverlayPermission = actions.onRequestOverlay, onRequestNotifications = actions.onRequestNotifications,
                         onRequestBattery = actions.onRequestBattery, onAutoStop = vm2::setAutoStop,
-                        onDraftTranslation = vm2::setDraftTranslation,
+                        onDraftTranslation = vm2::setDraftTranslation, onSourceMode = vm2::setSourceMode,
                         onReopenBackgroundSetup = { nav.navigate(Routes.BACKGROUND_SETUP) }, overlayControls = vm2.overlayController,
                     ),
                     onBack = { nav.popBackStack() },
