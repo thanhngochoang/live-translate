@@ -65,6 +65,75 @@ pub struct SharedOverlayState {
     pub hwnd_initialized: bool,
 }
 
+impl SharedOverlayState {
+    /// Applies one pipeline event to the subtitle state.
+    fn apply_pipeline_event(&mut self, ev: PipelineEvent) {
+        match ev {
+            PipelineEvent::Partial(p) => {
+                self.partial = Some(p);
+            }
+            PipelineEvent::Warning(w) => {
+                self.capture_warning = Some(w);
+            }
+            PipelineEvent::LoadingModel(lang) => {
+                self.loading_model = lang;
+            }
+            PipelineEvent::Translated { id, result } => {
+                for b in self
+                    .blocks
+                    .iter_mut()
+                    .chain(self.history.iter_mut())
+                    .filter(|b| b.id == id)
+                {
+                    match &result {
+                        Ok(t) => b.translation_text = Some(t.clone()),
+                        Err(_) => b.failed = true,
+                    }
+                }
+                if let Err(e) = result {
+                    self.capture_warning = Some(format!("Lỗi dịch: {e}"));
+                }
+            }
+            PipelineEvent::Utterance(u) => {
+                self.partial = None;
+                self.capture_warning = None;
+                let block = SubtitleBlock {
+                    id: u.id,
+                    kind: u.kind,
+                    source_text: u.source,
+                    source_lang: u.source_lang,
+                    target_lang: u.target_lang,
+                    translation_text: u.translation,
+                    is_newest: true,
+                    failed: u.translation_failed,
+                };
+                for b in &mut self.blocks {
+                    b.is_newest = false;
+                }
+                self.blocks.push(block.clone());
+                if self.blocks.len() > 2 {
+                    let drain_n = self.blocks.len() - 2;
+                    self.blocks.drain(..drain_n);
+                }
+                self.history.push(block);
+            }
+        }
+    }
+
+    /// The session stopped: its translation worker ends without reporting the sentences it still had, so
+    /// those rows would wait forever. Marks them failed (shown as "Lỗi dịch").
+    fn on_session_stopped(&mut self) {
+        self.is_capturing = false;
+        self.partial = None;
+        self.loading_model = None;
+        for b in self.blocks.iter_mut().chain(self.history.iter_mut()) {
+            if b.kind == UtteranceKind::Speech && b.translation_text.is_none() && !b.failed {
+                b.failed = true;
+            }
+        }
+    }
+}
+
 pub struct VoiceTransApp {
     shared: Arc<Mutex<SharedOverlayState>>,
     engine_state: Arc<Mutex<EngineState>>,
@@ -164,9 +233,7 @@ impl VoiceTransApp {
                 let _ = handle.join();
             }
             if let Ok(mut st) = self.shared.lock() {
-                st.is_capturing = false;
-                st.partial = None;
-                st.loading_model = None;
+                st.on_session_stopped();
             }
         } else {
             let missing_now = model_manager::check_missing_components(&self.models_dir);
@@ -263,7 +330,7 @@ impl VoiceTransApp {
         if let Ok(mut st) = self.shared.lock() {
             let demo = vec![
                 SubtitleBlock {
-                    id: 1,
+                    id: pipeline::next_utterance_id(),
                     kind: UtteranceKind::Speech,
                     source_text: "Welcome to VoiceTrans on Windows!".into(),
                     source_lang: SourceLang::En,
@@ -273,7 +340,7 @@ impl VoiceTransApp {
                     failed: false,
                 },
                 SubtitleBlock {
-                    id: 2,
+                    id: pipeline::next_utterance_id(),
                     kind: UtteranceKind::Speech,
                     source_text: "支持多显示器，随时长按拖动字幕。".into(),
                     source_lang: SourceLang::Zh,
@@ -428,57 +495,7 @@ impl eframe::App for VoiceTransApp {
             while let Ok(ev) = ev_rx.try_recv() {
                 audio_updated = true;
                 if let Ok(mut st) = self.shared.lock() {
-                    match ev {
-                        PipelineEvent::Partial(p) => {
-                            st.partial = Some(p);
-                        }
-                        PipelineEvent::Warning(w) => {
-                            st.capture_warning = Some(w);
-                        }
-                        PipelineEvent::LoadingModel(lang) => {
-                            st.loading_model = lang;
-                        }
-                        PipelineEvent::Translated { id, result } => {
-                            let st = &mut *st;
-                            for b in st
-                                .blocks
-                                .iter_mut()
-                                .chain(st.history.iter_mut())
-                                .filter(|b| b.id == id)
-                            {
-                                match &result {
-                                    Ok(t) => b.translation_text = Some(t.clone()),
-                                    Err(_) => b.failed = true,
-                                }
-                            }
-                            if let Err(e) = result {
-                                st.capture_warning = Some(format!("Lỗi dịch: {e}"));
-                            }
-                        }
-                        PipelineEvent::Utterance(u) => {
-                            st.partial = None;
-                            st.capture_warning = None;
-                            let block = SubtitleBlock {
-                                id: u.id,
-                                kind: u.kind,
-                                source_text: u.source,
-                                source_lang: u.source_lang,
-                                target_lang: u.target_lang,
-                                translation_text: u.translation,
-                                is_newest: true,
-                                failed: u.translation_failed,
-                            };
-                            for b in &mut st.blocks {
-                                b.is_newest = false;
-                            }
-                            st.blocks.push(block.clone());
-                            if st.blocks.len() > 2 {
-                                let drain_n = st.blocks.len() - 2;
-                                st.blocks.drain(..drain_n);
-                            }
-                            st.history.push(block);
-                        }
-                    }
+                    st.apply_pipeline_event(ev);
                 }
             }
         }
@@ -1492,6 +1509,85 @@ fn _keep_bilingual_lines_referenced() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voicetrans_core::session::Utterance;
+
+    fn state() -> SharedOverlayState {
+        SharedOverlayState {
+            config: AppConfig::default(),
+            blocks: Vec::new(),
+            history: Vec::new(),
+            partial: None,
+            loading_model: None,
+            capture_warning: None,
+            float_visible: true,
+            is_capturing: true,
+            audio_level: 0.0,
+            audio_db: -120.0,
+            monitors: Vec::new(),
+            pending_position: None,
+            hwnd_initialized: false,
+        }
+    }
+
+    fn utterance(id: i64, text: &str) -> PipelineEvent {
+        PipelineEvent::Utterance(Utterance {
+            id,
+            kind: UtteranceKind::Speech,
+            source: text.into(),
+            source_lang: SourceLang::Zh,
+            target_lang: "vi".into(),
+            translation: None,
+            translation_failed: false,
+            timestamp_ms: 0,
+            end_ms: 0,
+        })
+    }
+
+    fn translated(id: i64, text: &str) -> PipelineEvent {
+        PipelineEvent::Translated {
+            id,
+            result: Ok(text.into()),
+        }
+    }
+
+    #[test]
+    fn stop_resolves_pending_rows_and_keeps_translated_ones() {
+        let mut st = state();
+        st.apply_pipeline_event(utterance(10, "一"));
+        st.apply_pipeline_event(utterance(11, "二"));
+        st.apply_pipeline_event(utterance(12, "三"));
+        st.apply_pipeline_event(translated(10, "một"));
+        st.apply_pipeline_event(PipelineEvent::LoadingModel(Some(SourceLang::Zh)));
+
+        st.on_session_stopped();
+
+        assert!(!st.is_capturing);
+        assert_eq!(st.loading_model, None);
+        let row = |id| st.history.iter().find(|b| b.id == id).unwrap();
+        assert_eq!(row(10).translation_text.as_deref(), Some("một"));
+        assert!(!row(10).failed);
+        assert!(row(11).failed && row(12).failed, "pending rows must not wait forever");
+        assert!(st.blocks.iter().all(|b| b.translation_text.is_some() || b.failed));
+    }
+
+    #[test]
+    fn a_new_session_does_not_rewrite_the_previous_sessions_rows() {
+        let mut st = state();
+        let first = pipeline::next_utterance_id();
+        st.apply_pipeline_event(utterance(first, "旧"));
+        st.apply_pipeline_event(translated(first, "cũ"));
+        st.on_session_stopped();
+
+        // The next session draws its ids from the same process-wide source.
+        let second = pipeline::next_utterance_id();
+        assert_ne!(first, second);
+        st.apply_pipeline_event(utterance(second, "新"));
+        st.apply_pipeline_event(translated(second, "mới"));
+
+        let row = |id| st.history.iter().find(|b| b.id == id).unwrap();
+        assert_eq!(row(first).translation_text.as_deref(), Some("cũ"));
+        assert_eq!(row(second).translation_text.as_deref(), Some("mới"));
+    }
 
     #[test]
     fn pending_line_names_the_loading_model_of_the_sentence_language() {

@@ -4,7 +4,7 @@ use ort::value::Tensor;
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -41,6 +41,14 @@ pub enum PipelineEvent {
 
 /// A finished sentence waiting for translation: `(utterance id, text, source language)`.
 pub type TranslationRequest = (i64, String, SourceLang);
+
+static NEXT_UTTERANCE_ID: AtomicI64 = AtomicI64::new(1);
+
+/// A fresh subtitle id, unique for the whole process: sessions restart (stop/start, source-mode change)
+/// while the transcript keeps earlier rows, and a `Translated` event finds its row by id.
+pub fn next_utterance_id() -> i64 {
+    NEXT_UTTERANCE_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -231,7 +239,6 @@ pub fn spawn_asr_translate_pipeline(
         let mut in_speech = false;
         let mut silence_frames = 0usize;
         let mut last_partial = String::new();
-        let mut next_id: i64 = 1;
 
         while running.load(Ordering::Relaxed) {
             match audio_rx.blocking_recv() {
@@ -290,8 +297,7 @@ pub fn spawn_asr_translate_pipeline(
                             let src_lang = source_mode
                                 .fixed()
                                 .unwrap_or_else(|| lang_det.detect(&final_text));
-                            let id = next_id;
-                            next_id += 1;
+                            let id = next_utterance_id();
                             let utt = Utterance {
                                 id,
                                 kind: UtteranceKind::Speech,
@@ -931,6 +937,19 @@ mod tests {
         assert_eq!(done, vec![1, 2]);
         assert!(loading.contains(&Some(SourceLang::Zh)) && loading.contains(&Some(SourceLang::En)));
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn utterance_ids_never_repeat_across_sessions() {
+        // Two sessions (threads) drawing ids at the same time, then a later one.
+        let draw = || std::thread::spawn(|| (0..1000).map(|_| next_utterance_id()).collect::<Vec<_>>());
+        let (a, b) = (draw(), draw());
+        let mut ids: Vec<i64> = a.join().unwrap().into_iter().chain(b.join().unwrap()).collect();
+        let later = next_utterance_id();
+        assert!(ids.iter().all(|&id| id < later && id >= 1));
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 2000, "an id was handed out twice");
     }
 
     #[test]
