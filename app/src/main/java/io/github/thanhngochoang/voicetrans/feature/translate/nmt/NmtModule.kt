@@ -10,6 +10,7 @@ import io.github.thanhngochoang.voicetrans.core.model.ModelState
 import io.github.thanhngochoang.voicetrans.core.model.ModelStore
 import io.github.thanhngochoang.voicetrans.feature.translate.api.SourceLang
 import io.github.thanhngochoang.voicetrans.feature.translate.api.TranslateMode
+import io.github.thanhngochoang.voicetrans.feature.translate.api.Translator
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,7 @@ object NmtModule {
     fun provideNmtTranslator(
         models: ModelStore,
         @Named("nmt") dispatcher: CoroutineDispatcher,
-    ): NmtTranslator {
+    ): Translator {
         val env by lazy {
             runCatching { System.loadLibrary("onnxruntime") }
             OrtEnvironment.getEnvironment()
