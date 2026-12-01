@@ -36,6 +36,7 @@ NMT = [
     "nmt/nllb-600m/encoder_model.onnx",
     "nmt/nllb-600m/decoder_model_merged.onnx",
     "nmt/nllb-600m/sentencepiece.bpe.model",
+    "nmt/nllb-600m/kept_ids.txt",
     "nmt/opus-zh-vi/meta.json",
     "nmt/opus-zh-vi/encoder_model.onnx",
     "nmt/opus-zh-vi/decoder_model_merged.onnx",
@@ -50,8 +51,8 @@ SOURCES = """\
 | `asr.*` | sherpa-onnx streaming Zipformer bilingual zh-en 2023-02-20 (k2-fsa/sherpa-onnx `asr-models`), int8 encoder and joiner | see the upstream model card |
 | `vad.silero_vad.onnx` | Silero VAD (k2-fsa/sherpa-onnx `asr-models`) | MIT |
 | `tagging.*` | CED tiny audio tagging 2024-04-19 (k2-fsa/sherpa-onnx `audio-tagging-models`), int8 | Apache-2.0 |
-| `nmt.nllb-600m.*` | facebook/nllb-200-distilled-600M exported to ONNX, int8 dynamic quantization | CC-BY-NC-4.0 (non-commercial use only) |
-| `nmt.opus-zh-vi.*` | Helsinki-NLP/opus-mt-zh-vi exported to ONNX, fp32 | Apache-2.0 |
+| `nmt.nllb-600m.*` | facebook/nllb-200-distilled-600M, vocabulary cut to the ~36.5k English + Vietnamese pieces (`kept_ids.txt` maps model ids to the original ids), exported to ONNX, int8 dynamic quantization | CC-BY-NC-4.0 (non-commercial use only) |
+| `nmt.opus-zh-vi.*` | Helsinki-NLP/opus-mt-zh-vi exported to ONNX, int8 dynamic quantization | Apache-2.0 |
 """
 
 

@@ -10,7 +10,7 @@
     "id": "en02",
     "lang": "EN",
     "text": "I didn't mean to hurt you, but you left me no choice.",
-    "final": "Tôi không muốn làm tổn thương anh, nhưng anh không để tôi lựa chọn nào.",
+    "final": "Tôi không muốn làm tổn thương anh, nhưng anh không để tôi lựa chọn.",
     "draft": "Tôi không muốn làm tổn thương anh, nhưng anh không để tôi lựa chọn nào."
   },
   {
@@ -32,14 +32,14 @@
     "lang": "EN",
     "text": "He was supposed to call me back an hour ago and I still haven't heard anything from him, which is really starting to worry me.",
     "final": "Anh ấy phải gọi cho tôi một giờ trước và tôi vẫn chưa nghe gì từ anh ấy, điều đó bắt đầu làm tôi lo lắng.",
-    "draft": "Anh ấy phải gọi cho tôi một giờ trước và tôi vẫn chưa nghe gì từ anh ấy, điều đó bắt đầu làm tôi lo lắng."
+    "draft": "Anh ta phải gọi cho tôi một giờ trước và tôi vẫn chưa nghe gì từ anh ta, điều đó bắt đầu làm tôi lo lắng."
   },
   {
     "id": "en06",
     "lang": "EN",
     "text": "Don't beat around the bush, just tell me what happened.",
     "final": "Đừng đùa đùa, chỉ nói cho tôi biết chuyện gì đã xảy ra.",
-    "draft": "Đừng đùa, chỉ nói cho tôi biết chuyện gì đã xảy ra."
+    "draft": "Đừng đùa, chỉ nói chuyện gì."
   },
   {
     "id": "en07",
@@ -87,14 +87,14 @@
     "id": "zh03",
     "lang": "ZH",
     "text": "这个项目的进度比我们预期的要慢很多。",
-    "final": "Dự án này sẽ tiến hành chậm hơn dự đoán của chúng ta rất nhiều.",
-    "draft": "Chương trình này sẽ tiến triển chậm hơn dự đoán của chúng ta rất nhiều."
+    "final": "Dự án này sẽ tiến triển chậm hơn dự đoán của chúng ta rất nhiều.",
+    "draft": "Chương trình này sẽ tiến triển chậm hơn dự đoán của chúng ta."
   },
   {
     "id": "zh04",
     "lang": "ZH",
     "text": "我真的不知道该怎么办了。",
-    "final": "Tôi thật sự không biết phải làm gì.",
+    "final": "Tôi thật sự không biết phải làm gì nữa.",
     "draft": "Tôi thật sự không biết phải làm gì."
   },
   {
@@ -129,7 +129,7 @@
     "id": "zh09",
     "lang": "ZH",
     "text": "这家店的火锅特别好吃，下次带你来。",
-    "final": "Cái lò than này ngon lắm. Lần sau chúng tôi sẽ đưa anh đi.",
+    "final": "Cái lò than này ngon lắm. Lần sau nhớ mang anh tới nhé.",
     "draft": "Lần sau nhớ mang anh tới đây."
   },
   {
@@ -143,35 +143,35 @@
     "id": "rf02_long_en",
     "lang": "EN",
     "text": "he was supposed to call me back an hour ago and I still haven't heard anything from him which is really starting to worry me because usually he always checks in when he arrives at the hotel especially after such a long and exhausting flight across the country",
-    "final": "Anh ấy phải gọi cho tôi một giờ trước và tôi vẫn không nghe thấy gì từ anh ấy mà thực sự bắt đầu làm tôi lo lắng bởi vì thường anh ấy luôn kiểm tra khi anh ấy đến khách sạn đặc biệt là sau một chuyến bay dài và mệt mỏi như vậy qua cả nước",
-    "draft": "Anh ấy phải gọi cho tôi một giờ trước và tôi vẫn chưa nghe thấy gì từ anh ấy mà thực sự bắt đầu làm tôi lo lắng bởi vì thường anh ấy luôn kiểm tra khi anh ấy đến khách sạn đặc biệt là sau một chuyến bay dài và mệt mỏi như vậy qua cả nước"
+    "final": "Anh ấy nên gọi cho tôi một giờ trước và tôi vẫn chưa nghe thấy gì từ anh ấy mà thực sự bắt đầu làm tôi lo lắng bởi vì thường anh ấy luôn kiểm tra khi anh ấy đến khách sạn đặc biệt là sau một chuyến bay dài và mệt mỏi như vậy qua cả nước",
+    "draft": "Anh ấy đã gọi cho tôi một giờ trước và tôi vẫn chưa nghe thấy gì từ anh ấy mà thực sự bắt đầu làm tôi lo lắng bởi vì thường anh ấy luôn kiểm tra khi anh ấy đến khách sạn đặc biệt là sau một chuyến bay dài và mệt mỏi như vậy qua cả nước"
   },
   {
     "id": "rf05_mixed_zh",
     "lang": "ZH",
     "text": "我们明天开meeting",
     "final": "Ngày mai chúng ta sẽ khởi hành.",
-    "draft": "Ngày mai chúng ta sẽ lái xe Fün."
+    "draft": "Ngày mai chúng ta sẽ lái chiếc Fünit."
   },
   {
     "id": "rf05_mixed_en",
     "lang": "EN",
     "text": "let's go to the 公司 now",
-    "final": "Chúng ta hãy đi đến công ty ngay bây giờ.",
-    "draft": "Hãy đi đến công ty ngay bây giờ"
+    "final": "Chúng ta hãy đi đến  ngay bây giờ",
+    "draft": "Hãy đi đến  ngay bây giờ"
   },
   {
     "id": "rf02_long_zh",
     "lang": "ZH",
     "text": "他本来应该在一个小时前给我回电话的但是我到现在都还没有收到他的任何消息这真的让我开始感到非常担心了因为平时他到了酒店之后总是会第一时间联系我特别是在经历了这么长时间的跨国飞行之后",
-    "final": "Đáng lẽ anh ấy nên gọi lại cho tôi từ một giờ trước, nhưng tôi chưa nghe tin tức gì từ anh ấy khiến tôi lo lắng là anh ấy sẽ trải qua chuyến bay đầu tiên của tôi trong một thời gian dài.",
-    "draft": "Đáng lẽ anh ấy đã gọi lại cho tôi từ một giờ trước, nhưng tôi chưa nghe tin gì từ anh ấy, và tôi lo lắng anh ấy đã không ngừng liên lạc với tôi vì sau khi anh ấy đã trải qua chuyến bay dài."
+    "final": "Đáng lẽ anh ấy đã gọi lại cho tôi từ một giờ trước, nhưng tôi chưa nghe tin gì từ anh ấy, và tôi thực sự lo là anh ấy đã trải qua chuyến bay đầu tiên của tôi trong một thời gian dài.",
+    "draft": "Đáng lẽ anh ấy đã gọi lại cho tôi từ một tiếng trước, nhưng tôi chưa từng nghe tin này trước đây, tôi lo lắng là anh ấy đã trải qua chuyến bay dài từ lâu, và sau khi tôi đã không liên lạc với khách sạn,"
   },
   {
     "id": "rf05_mixed_zh2",
     "lang": "ZH",
     "text": "这个项目的budget还没有approve",
     "final": "Dự án này vẫn chưa được thực hiện.",
-    "draft": "Dự án này chưa từng có Pubtutttut."
+    "draft": "Dự án này chưa từng có Pubtuttut."
   }
 ]

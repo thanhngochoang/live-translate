@@ -8025,7 +8025,7 @@
       ]
     },
     {
-      "text": "有些降雨会伴随雷暴和频繁的闪电。",
+      "text": "有些降雨会伴随雷暴和频繁的闪电。 ",
       "ids": [
         5177,
         6413,
@@ -11145,7 +11145,7 @@
         29,
         20,
         900,
-        392,
+        2671,
         2583,
         124,
         910,
@@ -11158,7 +11158,7 @@
         2,
         0
       ],
-      "text": "Dự án này sẽ tiến hành chậm hơn dự đoán của chúng ta rất nhiều."
+      "text": "Dự án này sẽ tiến triển chậm hơn dự đoán của chúng ta rất nhiều."
     },
     {
       "ids": [
@@ -11171,10 +11171,11 @@
         28,
         24,
         19,
+        88,
         2,
         0
       ],
-      "text": "Tôi thật sự không biết phải làm gì."
+      "text": "Tôi thật sự không biết phải làm gì nữa."
     },
     {
       "ids": [
@@ -11261,16 +11262,15 @@
         2,
         1384,
         212,
-        33,
-        10,
-        20,
-        240,
+        352,
+        500,
         12,
-        21,
+        117,
+        227,
         2,
         0
       ],
-      "text": "Cái lò than này ngon lắm. Lần sau chúng tôi sẽ đưa anh đi."
+      "text": "Cái lò than này ngon lắm. Lần sau nhớ mang anh tới nhé."
     },
     {
       "ids": [
@@ -11311,7 +11311,7 @@
         351,
         12,
         52,
-        139,
+        18,
         214,
         43,
         32,
@@ -11326,19 +11326,20 @@
         119,
         143,
         148,
-        1107,
         19,
         128,
         12,
         52,
-        796,
+        3,
+        35,
         10,
+        369,
+        114,
         401,
-        1271,
         9,
         12,
         52,
-        20,
+        18,
         2440,
         185,
         1645,
@@ -11355,7 +11356,7 @@
         2,
         0
       ],
-      "text": "Đáng lẽ anh ấy nên gọi lại cho tôi từ một giờ trước, nhưng tôi chưa nghe tin tức gì từ anh ấy khiến tôi lo lắng là anh ấy sẽ trải qua chuyến bay đầu tiên của tôi trong một thời gian dài."
+      "text": "Đáng lẽ anh ấy đã gọi lại cho tôi từ một giờ trước, nhưng tôi chưa nghe tin gì từ anh ấy, và tôi thực sự lo là anh ấy đã trải qua chuyến bay đầu tiên của tôi trong một thời gian dài."
     },
     {
       "ids": [
