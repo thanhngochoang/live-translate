@@ -61,13 +61,7 @@ fn main() -> eframe::Result<()> {
     let config = AppConfig::load();
     let is_capturing = Arc::new(AtomicBool::new(false));
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_title("VoiceTrans VI — Cài đặt & Điều khiển")
-        .with_decorations(true)
-        .with_transparent(false)
-        .with_taskbar(true)
-        .with_inner_size([580.0, 580.0])
-        .with_min_inner_size([500.0, 460.0]);
+    let mut viewport = main_viewport();
 
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!(
         "../../../../app/src/main/res/mipmap-xhdpi/ic_launcher.png"
@@ -146,4 +140,27 @@ fn run_audio_diag() {
     running.store(false, Ordering::SeqCst);
     let _ = handle.join();
     eprintln!("[diag-audio] chunks={chunks} non_zero_chunks={non_zero_chunks} max_peak={max_peak:.6}");
+}
+
+/// The settings window. Its `transparent` flag also decides whether eframe's GL config has an alpha channel, and
+/// every window (the float sub too) is created with that config: on macOS/Linux it must be `true`, or the float
+/// sub cannot be see-through and its background opacity has no effect ("Cannot create transparent window: the GL
+/// config does not support it"). The settings window still paints an opaque canvas. On Windows the float sub's
+/// opacity is the window's alpha (layered window), so the settings window stays opaque there.
+fn main_viewport() -> egui::ViewportBuilder {
+    egui::ViewportBuilder::default()
+        .with_title("VoiceTrans VI — Cài đặt & Điều khiển")
+        .with_decorations(true)
+        .with_transparent(cfg!(not(target_os = "windows")))
+        .with_taskbar(true)
+        .with_inner_size([580.0, 580.0])
+        .with_min_inner_size([500.0, 460.0])
+}
+
+#[cfg(all(test, not(target_os = "windows")))]
+mod tests {
+    #[test]
+    fn gl_config_supports_a_see_through_float_sub() {
+        assert_eq!(super::main_viewport().transparent, Some(true));
+    }
 }
