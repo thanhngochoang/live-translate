@@ -16,6 +16,27 @@ impl SourceLang {
     }
 }
 
+/// Which language the speech is in: detected per sentence (`Auto`) or fixed by the user. A fixed language
+/// lets the app load only that language's model up front. Chinese is the default, as on Android.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum SourceMode {
+    Auto,
+    En,
+    #[default]
+    Zh,
+}
+
+impl SourceMode {
+    /// The fixed language, or `None` for `Auto`.
+    pub fn fixed(self) -> Option<SourceLang> {
+        match self {
+            SourceMode::Auto => None,
+            SourceMode::En => Some(SourceLang::En),
+            SourceMode::Zh => Some(SourceLang::Zh),
+        }
+    }
+}
+
 pub trait LanguageDetector: Send + Sync {
     fn detect(&self, text: &str) -> SourceLang;
 }

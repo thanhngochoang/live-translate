@@ -6,7 +6,7 @@ use voicetrans_core::overlay::{
     BilingualLines, LineOrder, MonitorBounds, MonitorInfo, OverlayMode, SubtitleBlock,
 };
 use voicetrans_core::session::UtteranceKind;
-use voicetrans_core::translate::SourceLang;
+use voicetrans_core::translate::{SourceLang, SourceMode};
 
 use crate::config::AppConfig;
 use crate::model_manager::{self, EngineState};
@@ -53,6 +53,8 @@ pub struct SharedOverlayState {
     pub blocks: Vec<SubtitleBlock>,
     pub history: Vec<SubtitleBlock>,
     pub partial: Option<String>,
+    /// The language whose translation model is loading, if any.
+    pub loading_model: Option<SourceLang>,
     pub capture_warning: Option<String>,
     pub float_visible: bool,
     pub is_capturing: bool,
@@ -98,6 +100,7 @@ impl VoiceTransApp {
             blocks: Vec::new(),
             history: Vec::new(),
             partial: None,
+            loading_model: None,
             capture_warning: None,
             float_visible: true,
             is_capturing: false,
@@ -163,6 +166,7 @@ impl VoiceTransApp {
             if let Ok(mut st) = self.shared.lock() {
                 st.is_capturing = false;
                 st.partial = None;
+                st.loading_model = None;
             }
         } else {
             let missing_now = model_manager::check_missing_components(&self.models_dir);
@@ -203,11 +207,11 @@ impl VoiceTransApp {
             let (tx, rx) = mpsc::channel(64);
             let (pipe_tx, pipe_rx) = mpsc::channel(128);
             let (ev_tx, ev_rx) = std::sync::mpsc::channel();
-            let target_lang = self
+            let source_mode = self
                 .shared
                 .lock()
-                .map(|s| s.config.target_lang.clone())
-                .unwrap_or_else(|_| "vi".to_string());
+                .map(|s| s.config.source_mode)
+                .unwrap_or_default();
 
             self.is_capturing_flag.store(true, Ordering::SeqCst);
             self.audio_rx = Some(rx);
@@ -219,7 +223,7 @@ impl VoiceTransApp {
             ));
             self.pipeline_handle = Some(pipeline::spawn_asr_translate_pipeline(
                 self.models_dir.clone(),
-                target_lang,
+                source_mode,
                 self.is_capturing_flag.clone(),
                 pipe_rx,
                 ev_tx,
@@ -235,6 +239,23 @@ impl VoiceTransApp {
                 st.is_capturing = true;
                 st.partial = Some("Đang lắng nghe âm thanh hệ thống...".into());
             }
+        }
+    }
+
+    /// Saves the new source language. A running session restarts so the pipeline picks it up (it keeps
+    /// only that language's model and preloads it).
+    fn set_source_mode(&mut self, mode: SourceMode) {
+        let changed = match self.shared.lock() {
+            Ok(mut st) if st.config.source_mode != mode => {
+                st.config.source_mode = mode;
+                st.config.save();
+                true
+            }
+            _ => false,
+        };
+        if changed && self.is_capturing_flag.load(Ordering::SeqCst) {
+            self.toggle_capture();
+            self.toggle_capture();
         }
     }
 
@@ -413,6 +434,26 @@ impl eframe::App for VoiceTransApp {
                         }
                         PipelineEvent::Warning(w) => {
                             st.capture_warning = Some(w);
+                        }
+                        PipelineEvent::LoadingModel(lang) => {
+                            st.loading_model = lang;
+                        }
+                        PipelineEvent::Translated { id, result } => {
+                            let st = &mut *st;
+                            for b in st
+                                .blocks
+                                .iter_mut()
+                                .chain(st.history.iter_mut())
+                                .filter(|b| b.id == id)
+                            {
+                                match &result {
+                                    Ok(t) => b.translation_text = Some(t.clone()),
+                                    Err(_) => b.failed = true,
+                                }
+                            }
+                            if let Err(e) = result {
+                                st.capture_warning = Some(format!("Lỗi dịch: {e}"));
+                            }
                         }
                         PipelineEvent::Utterance(u) => {
                             st.partial = None;
@@ -917,6 +958,7 @@ impl VoiceTransApp {
                         && self.models_dir.join("asr/decoder-epoch-99-avg-1.onnx").exists()
                         && self.models_dir.join("asr/joiner-epoch-99-avg-1.int8.onnx").exists()
                         && self.models_dir.join("asr/tokens.txt").exists();
+                    let nmt_ok = model_manager::missing_nmt_files(&self.models_dir).is_empty();
 
                     ui.horizontal_wrapped(|ui| {
                         for (label, ok) in [
@@ -924,6 +966,7 @@ impl VoiceTransApp {
                             ("ONNX Runtime", ort_ok),
                             ("Silero VAD", vad_ok),
                             ("Zipformer ASR", asr_ok),
+                            ("Model dịch", nmt_ok),
                         ] {
                             let color = if ok { STATUS_GREEN } else { DANGER_RED };
                             let state_txt = if ok { "OK" } else { "Thiếu" };
@@ -942,27 +985,27 @@ impl VoiceTransApp {
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new("Dịch sang:")
+                            RichText::new("Ngôn ngữ nguồn:")
                                 .size(12.5)
                                 .color(TEXT_SECONDARY),
                         );
-                        for (code, name) in [
-                            ("vi", "Tiếng Việt"),
-                            ("en", "Tiếng Anh"),
-                            ("zh-CN", "Tiếng Trung"),
-                            ("ja", "Tiếng Nhật"),
-                            ("ko", "Tiếng Hàn"),
+                        for (mode, name) in [
+                            (SourceMode::Auto, "Tự động"),
+                            (SourceMode::En, "Tiếng Anh"),
+                            (SourceMode::Zh, "Tiếng Trung"),
                         ] {
-                            if saas_pill_button(ui, name, snapshot.config.target_lang == code)
+                            if saas_pill_button(ui, name, snapshot.config.source_mode == mode)
                                 .clicked()
                             {
-                                if let Ok(mut st) = self.shared.lock() {
-                                    st.config.target_lang = code.to_string();
-                                    st.config.save();
-                                }
+                                self.set_source_mode(mode);
                             }
                         }
                     });
+                    ui.label(
+                        RichText::new("Dịch sang Tiếng Việt, offline trên máy.")
+                            .size(11.5)
+                            .color(TEXT_SECONDARY),
+                    );
                 });
 
                 ui.add_space(10.0);
@@ -1188,7 +1231,12 @@ impl VoiceTransApp {
                                         let mut preview_cfg = snapshot.config.clone();
                                         preview_cfg.text_size = 16.0;
                                         preview_cfg.mode = OverlayMode::Bilingual;
-                                        render_block(ui, block, &preview_cfg);
+                                        render_block(
+                                            ui,
+                                            block,
+                                            &preview_cfg,
+                                            snapshot.loading_model,
+                                        );
                                     });
                                 ui.add_space(6.0);
                             }
@@ -1310,7 +1358,7 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                     );
                 } else {
                     for block in &snapshot.blocks {
-                        render_block(ui, block, &snapshot.config);
+                        render_block(ui, block, &snapshot.config, snapshot.loading_model);
                     }
                     if let Some(p) = &snapshot.partial {
                         ui.add(
@@ -1338,7 +1386,21 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
         });
 }
 
-fn render_block(ui: &mut egui::Ui, block: &SubtitleBlock, config: &AppConfig) {
+/// Text shown where a sentence's translation will appear: the model is loading, or the sentence is queued.
+fn pending_translation_text(source_lang: SourceLang, loading: Option<SourceLang>) -> &'static str {
+    match loading {
+        Some(SourceLang::En) if source_lang == SourceLang::En => "Đang nạp model tiếng Anh…",
+        Some(SourceLang::Zh) if source_lang == SourceLang::Zh => "Đang nạp model tiếng Trung…",
+        _ => "Đang dịch…",
+    }
+}
+
+fn render_block(
+    ui: &mut egui::Ui,
+    block: &SubtitleBlock,
+    config: &AppConfig,
+    loading: Option<SourceLang>,
+) {
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
     if block.kind == UtteranceKind::Music {
         ui.add(
@@ -1394,8 +1456,9 @@ fn render_block(ui: &mut egui::Ui, block: &SubtitleBlock, config: &AppConfig) {
                 .size(config.text_size * 0.8)
                 .color(Color32::from_rgb(252, 165, 165))
         } else {
-            RichText::new("…")
-                .size(config.text_size)
+            RichText::new(pending_translation_text(block.source_lang, loading))
+                .italics()
+                .size(config.text_size * 0.7)
                 .color(TEXT_SECONDARY)
         };
         ui.add(egui::Label::new(text).wrap());
@@ -1424,4 +1487,23 @@ fn render_block(ui: &mut egui::Ui, block: &SubtitleBlock, config: &AppConfig) {
 #[allow(dead_code)]
 fn _keep_bilingual_lines_referenced() {
     let _ = BilingualLines::blocks(&[], 2);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_line_names_the_loading_model_of_the_sentence_language() {
+        assert_eq!(pending_translation_text(SourceLang::Zh, None), "Đang dịch…");
+        assert_eq!(
+            pending_translation_text(SourceLang::Zh, Some(SourceLang::Zh)),
+            "Đang nạp model tiếng Trung…"
+        );
+        assert_eq!(
+            pending_translation_text(SourceLang::En, Some(SourceLang::En)),
+            "Đang nạp model tiếng Anh…"
+        );
+        assert_eq!(pending_translation_text(SourceLang::En, Some(SourceLang::Zh)), "Đang dịch…");
+    }
 }

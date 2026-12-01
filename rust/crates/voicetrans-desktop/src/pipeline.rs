@@ -5,18 +5,99 @@ use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use tokio::sync::mpsc;
+use voicetrans_core::nmt::engine::TranslateMode;
+use voicetrans_core::nmt::translator::{
+    onnx_loader, LangEngineState, NmtTranslator, StateListener, DEFAULT_IDLE_UNLOAD,
+};
+use voicetrans_core::runtime;
 use voicetrans_core::session::{Utterance, UtteranceKind};
-use voicetrans_core::translate::{CjkRatioLanguageDetector, LanguageDetector, SourceLang};
+use voicetrans_core::translate::{
+    CjkRatioLanguageDetector, LanguageDetector, SourceLang, SourceMode,
+};
 
 use crate::model_manager;
+
+/// Translations always go into Vietnamese, offline.
+pub const TARGET_LANG: &str = "vi";
 
 #[derive(Debug, Clone)]
 pub enum PipelineEvent {
     Partial(String),
+    /// A finished sentence, emitted at once with `translation: None`; its [`PipelineEvent::Translated`] follows.
     Utterance(Utterance),
+    /// The translation of utterance `id`, or why it failed.
+    Translated {
+        id: i64,
+        result: Result<String, String>,
+    },
+    /// The language whose model is loading now, or `None` once no model is loading.
+    LoadingModel(Option<SourceLang>),
     Warning(String),
+}
+
+/// A finished sentence waiting for translation: `(utterance id, text, source language)`.
+pub type TranslationRequest = (i64, String, SourceLang);
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// Makes `on_wake` callable from any thread (the listener runs on whichever thread loads a model).
+fn shared_wake(on_wake: impl Fn() + Send + 'static) -> Wake {
+    let on_wake = Mutex::new(on_wake);
+    Arc::new(move || (on_wake.lock().unwrap_or_else(PoisonError::into_inner))())
+}
+
+/// Translates the queued sentences one after another (FINAL mode) and reports each as
+/// [`PipelineEvent::Translated`]. Sending to the queue never blocks, so the ASR thread never waits for a
+/// translation. Ends when the queue's sender or the event receiver is dropped, then closes `translator`.
+pub fn spawn_translation_worker(
+    translator: Arc<NmtTranslator>,
+    rx: Receiver<TranslationRequest>,
+    events: Sender<PipelineEvent>,
+    on_wake: impl Fn() + Send + 'static,
+) -> JoinHandle<()> {
+    std::thread::Builder::new()
+        .name("translation-worker".into())
+        .spawn(move || {
+            for (id, text, lang) in rx {
+                let result = translator
+                    .translate(&text, lang, TranslateMode::Final)
+                    .map_err(|e| e.to_string());
+                if events.send(PipelineEvent::Translated { id, result }).is_err() {
+                    break;
+                }
+                on_wake();
+            }
+            translator.close();
+        })
+        .expect("spawn translation worker")
+}
+
+fn lang_index(lang: SourceLang) -> usize {
+    match lang {
+        SourceLang::En => 0,
+        SourceLang::Zh => 1,
+    }
+}
+
+/// Forwards model loading to the UI as [`PipelineEvent::LoadingModel`]. It only records the state, sends an
+/// event and wakes the UI: the translator calls it with a language lock held.
+fn loading_listener(events: Sender<PipelineEvent>, on_wake: Wake) -> StateListener {
+    let loading = Mutex::new([false; 2]);
+    Arc::new(move |lang, state| {
+        let now = {
+            let mut loading = loading.lock().unwrap_or_else(PoisonError::into_inner);
+            loading[lang_index(lang)] = state == LangEngineState::Loading;
+            [SourceLang::Zh, SourceLang::En]
+                .into_iter()
+                .find(|&l| loading[lang_index(l)])
+        };
+        let _ = events.send(PipelineEvent::LoadingModel(now));
+        on_wake();
+    })
 }
 
 pub fn diag_inspect_models(models_dir: &Path) {
@@ -25,10 +106,7 @@ pub fn diag_inspect_models(models_dir: &Path) {
     eprintln!("[diag-pipeline] ort_path={} exists={}", ort_path.display(), ort_path.exists());
     eprintln!("[diag-pipeline] sherpa_path={} exists={}", sherpa_path.display(), sherpa_path.exists());
 
-    let env = match ort::init_from(&ort_path)
-        .map_err(|e| e.to_string())
-        .and_then(|b| b.with_name("voicetrans-diag").build().map_err(|e| e.to_string()))
-    {
+    let env = match runtime::init(&ort_path) {
         Ok(e) => e,
         Err(err) => {
             eprintln!("[diag-pipeline] ort init error: {err}");
@@ -72,20 +150,22 @@ pub fn diag_inspect_models(models_dir: &Path) {
     }
 }
 
+/// Audio → VAD → streaming ASR on this thread; each Final is emitted untranslated and queued for the
+/// translation worker (Vietnamese, offline, through the shared core). The source language of a Final is
+/// `source_mode`'s fixed language, or detected from the text in `Auto`. The mode is fixed for the pipeline's
+/// lifetime: the app restarts the pipeline when the user changes it.
 pub fn spawn_asr_translate_pipeline(
     models_dir: std::path::PathBuf,
-    target_lang: String,
+    source_mode: SourceMode,
     running: Arc<AtomicBool>,
     mut audio_rx: mpsc::Receiver<Vec<f32>>,
-    event_tx: std::sync::mpsc::Sender<PipelineEvent>,
+    event_tx: Sender<PipelineEvent>,
     on_wake: impl Fn() + Send + 'static,
-) -> std::thread::JoinHandle<()> {
+) -> JoinHandle<()> {
+    let on_wake = shared_wake(on_wake);
     std::thread::spawn(move || {
         let ort_path = model_manager::resolve_ort_lib_path(&models_dir);
-        let env = match ort::init_from(&ort_path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| b.with_name("voicetrans").build().map_err(|e| e.to_string()))
-        {
+        let env = match runtime::init(&ort_path) {
             Ok(env) => env,
             Err(e) => {
                 let _ = event_tx.send(PipelineEvent::Warning(format!(
@@ -95,6 +175,23 @@ pub fn spawn_asr_translate_pipeline(
                 return;
             }
         };
+
+        // Nothing loads here: the fixed language is preloaded below, other languages on first use.
+        let translator = NmtTranslator::new(
+            onnx_loader(env.clone(), models_dir.clone()),
+            DEFAULT_IDLE_UNLOAD,
+            Some(loading_listener(event_tx.clone(), on_wake.clone())),
+        );
+        if let Some(lang) = source_mode.fixed() {
+            translator.retain_only(lang);
+            translator.preload(lang);
+        }
+        let (translate_tx, translate_rx) = std::sync::mpsc::channel::<TranslationRequest>();
+        let worker_wake = on_wake.clone();
+        // Not joined: it finishes the sentence in hand, then ends once `translate_tx` is dropped.
+        let _worker = spawn_translation_worker(translator, translate_rx, event_tx.clone(), move || {
+            worker_wake()
+        });
 
         let vad_path = models_dir.join("vad/silero_vad.onnx");
         let mut vad = match SileroVad::load(&env, &vad_path) {
@@ -190,22 +287,25 @@ pub fn spawn_asr_translate_pipeline(
                         }
 
                         if !final_text.is_empty() {
-                            let src_lang = lang_det.detect(&final_text);
+                            let src_lang = source_mode
+                                .fixed()
+                                .unwrap_or_else(|| lang_det.detect(&final_text));
                             let id = next_id;
                             next_id += 1;
-                            let translation = translate_text(&final_text, src_lang, &target_lang);
                             let utt = Utterance {
                                 id,
                                 kind: UtteranceKind::Speech,
-                                source: final_text,
+                                source: final_text.clone(),
                                 source_lang: src_lang,
-                                target_lang: target_lang.clone(),
-                                translation: translation.ok(),
+                                target_lang: TARGET_LANG.to_string(),
+                                translation: None,
                                 translation_failed: false,
                                 timestamp_ms: 0,
                                 end_ms: 0,
                             };
                             let _ = event_tx.send(PipelineEvent::Utterance(utt));
+                            // Unbounded queue: never blocks this thread.
+                            let _ = translate_tx.send((id, final_text, src_lang));
                             on_wake();
                         }
                     } else {
@@ -655,55 +755,195 @@ impl Drop for SherpaStreamingZipformer {
     }
 }
 
-fn translate_text(text: &str, src: SourceLang, target: &str) -> Result<String, String> {
-    let sl = match src {
-        SourceLang::En => "en",
-        SourceLang::Zh => "zh-CN",
-    };
-    if sl == target {
-        return Ok(text.to_string());
-    }
-    let encoded: String = url_encode(text);
-    let url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl={sl}&tl={target}&dt=t&q={encoded}"
-    );
-    let connector = native_tls::TlsConnector::new().map_err(|e| e.to_string())?;
-    let agent = ureq::AgentBuilder::new()
-        .tls_connector(Arc::new(connector))
-        .build();
-    let resp = agent
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(4))
-        .call()
-        .map_err(|e| e.to_string())?;
-    let body = resp.into_string().map_err(|e| e.to_string())?;
-    let val: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let mut out = String::new();
-    if let Some(arr) = val.get(0).and_then(|v| v.as_array()) {
-        for item in arr {
-            if let Some(seg) = item.get(0).and_then(|v| v.as_str()) {
-                out.push_str(seg);
-            }
-        }
-    }
-    if out.is_empty() {
-        Err("Empty translation".into())
-    } else {
-        Ok(out)
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc as std_mpsc;
+    use std::time::Duration;
+    use voicetrans_core::error::CoreError;
+    use voicetrans_core::nmt::engine::{TextEngine, TranslateMode};
+    use voicetrans_core::nmt::translator::{EngineLoader, LangEngineState, NmtTranslator};
 
-fn url_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
-    for b in s.as_bytes() {
-        match *b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(*b as char);
+    /// Prefixes the text with the language; fails on "boom".
+    struct FakeEngine(SourceLang);
+
+    impl TextEngine for FakeEngine {
+        fn translate(&mut self, text: &str, mode: TranslateMode) -> Result<String, CoreError> {
+            assert_eq!(mode, TranslateMode::Final, "the desktop translates finished sentences only");
+            if text == "boom" {
+                return Err(CoreError::Inference("boom".into()));
             }
-            _ => {
-                out.push_str(&format!("%{:02X}", b));
+            Ok(format!("vi[{}]:{text}", self.0.code()))
+        }
+    }
+
+    fn fake_loader() -> EngineLoader {
+        Arc::new(|lang| Ok(Box::new(FakeEngine(lang)) as Box<dyn TextEngine>))
+    }
+
+    fn recv_translated(rx: &std_mpsc::Receiver<PipelineEvent>) -> (i64, Result<String, String>) {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(5)).expect("a Translated event") {
+                PipelineEvent::Translated { id, result } => return (id, result),
+                _ => continue,
             }
         }
     }
-    out
+
+    #[test]
+    fn worker_translates_in_order_and_reports_errors() {
+        let translator = NmtTranslator::new(fake_loader(), Duration::from_secs(60), None);
+        let (req_tx, req_rx) = std_mpsc::channel();
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+
+        req_tx.send((1, "你好".to_string(), SourceLang::Zh)).unwrap();
+        req_tx.send((2, "hello".to_string(), SourceLang::En)).unwrap();
+        req_tx.send((3, "boom".to_string(), SourceLang::En)).unwrap();
+
+        assert_eq!(recv_translated(&ev_rx), (1, Ok("vi[ZH]:你好".to_string())));
+        assert_eq!(recv_translated(&ev_rx), (2, Ok("vi[EN]:hello".to_string())));
+        let (id, result) = recv_translated(&ev_rx);
+        assert_eq!(id, 3);
+        assert!(result.unwrap_err().contains("boom"));
+
+        drop(req_tx);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn worker_reports_a_failed_model_load() {
+        let loader: EngineLoader =
+            Arc::new(|_| Err(CoreError::ModelFiles("nmt/opus-zh-vi/meta.json: missing".into())));
+        let translator = NmtTranslator::new(loader, Duration::from_secs(60), None);
+        let (req_tx, req_rx) = std_mpsc::channel();
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        req_tx.send((7, "你好".to_string(), SourceLang::Zh)).unwrap();
+        let (id, result) = recv_translated(&ev_rx);
+        assert_eq!(id, 7);
+        assert!(result.unwrap_err().contains("meta.json"));
+        drop(req_tx);
+        handle.join().unwrap();
+    }
+
+    /// The ASR thread hands sentences to the worker and goes on: enqueueing never waits for a translation.
+    #[test]
+    fn enqueue_never_waits_for_a_slow_translation() {
+        struct Gate(Arc<Mutex<()>>);
+        impl TextEngine for Gate {
+            fn translate(&mut self, text: &str, _: TranslateMode) -> Result<String, CoreError> {
+                let _wait = self.0.lock().unwrap();
+                Ok(text.to_string())
+            }
+        }
+        let gate = Arc::new(Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let g = gate.clone();
+        let loader: EngineLoader = Arc::new(move |_| Ok(Box::new(Gate(g.clone())) as Box<dyn TextEngine>));
+        let translator = NmtTranslator::new(loader, Duration::from_secs(60), None);
+        let (req_tx, req_rx) = std_mpsc::channel();
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+
+        let start = std::time::Instant::now();
+        for id in 0..20 {
+            req_tx.send((id, format!("s{id}"), SourceLang::En)).unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_millis(200));
+        assert!(ev_rx.recv_timeout(Duration::from_millis(100)).is_err(), "nothing translated yet");
+
+        drop(held);
+        for id in 0..20 {
+            assert_eq!(recv_translated(&ev_rx), (id, Ok(format!("s{id}"))));
+        }
+        drop(req_tx);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn loading_listener_reports_the_loading_language() {
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let listener = loading_listener(ev_tx, Arc::new(|| {}));
+        let loading = |rx: &std_mpsc::Receiver<PipelineEvent>| match rx.try_recv() {
+            Ok(PipelineEvent::LoadingModel(l)) => l,
+            other => panic!("expected LoadingModel, got {other:?}"),
+        };
+
+        listener(SourceLang::Zh, LangEngineState::Loading);
+        assert_eq!(loading(&ev_rx), Some(SourceLang::Zh));
+        listener(SourceLang::En, LangEngineState::Loading);
+        assert!(loading(&ev_rx).is_some());
+        listener(SourceLang::Zh, LangEngineState::Ready);
+        assert_eq!(loading(&ev_rx), Some(SourceLang::En), "English is still loading");
+        listener(SourceLang::En, LangEngineState::Failed("x".into()));
+        assert_eq!(loading(&ev_rx), None);
+    }
+
+    /// The desktop's real offline path, headless: ONNX Runtime and the models as the app resolves them
+    /// (override with `VOICETRANS_ORT_LIB` / `VOICETRANS_MODELS_DIR`), one Chinese and one English sentence.
+    #[test]
+    #[ignore = "needs the nmt models and ONNX Runtime (VOICETRANS_MODELS_DIR, VOICETRANS_ORT_LIB)"]
+    fn offline_translation_end_to_end() {
+        use std::path::PathBuf;
+        let models_dir = std::env::var_os("VOICETRANS_MODELS_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(model_manager::resolve_models_dir);
+        let ort_lib = std::env::var_os("VOICETRANS_ORT_LIB")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| model_manager::resolve_ort_lib_path(&models_dir));
+        eprintln!("models: {}\nORT: {}", models_dir.display(), ort_lib.display());
+        assert!(model_manager::missing_nmt_files(&models_dir).is_empty());
+
+        let env = runtime::init(&ort_lib).expect("ONNX Runtime loads");
+        let (ev_tx, ev_rx) = std_mpsc::channel();
+        let translator = NmtTranslator::new(
+            onnx_loader(env, models_dir),
+            DEFAULT_IDLE_UNLOAD,
+            Some(loading_listener(ev_tx.clone(), Arc::new(|| {}))),
+        );
+        let (req_tx, req_rx) = std_mpsc::channel();
+        let handle = spawn_translation_worker(translator, req_rx, ev_tx, || {});
+        let sentences = [
+            (1, "今天天气很好，我们去公园散步吧。", SourceLang::Zh),
+            (2, "The weather is nice today, let's go for a walk in the park.", SourceLang::En),
+        ];
+        let start = std::time::Instant::now();
+        for (id, text, lang) in sentences {
+            req_tx.send((id, text.to_string(), lang)).unwrap();
+        }
+        drop(req_tx);
+
+        let mut loading = Vec::new();
+        let mut done = Vec::new();
+        while done.len() < sentences.len() {
+            match ev_rx.recv_timeout(Duration::from_secs(120)).expect("an event") {
+                PipelineEvent::LoadingModel(l) => loading.push(l),
+                PipelineEvent::Translated { id, result } => {
+                    let text = result.expect("translates");
+                    eprintln!("[{id}] {:?} -> {text} ({:?})", sentences[id as usize - 1].1, start.elapsed());
+                    assert!(!text.trim().is_empty());
+                    done.push(id);
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+        assert_eq!(done, vec![1, 2]);
+        assert!(loading.contains(&Some(SourceLang::Zh)) && loading.contains(&Some(SourceLang::En)));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn no_network_translation_code() {
+        let src = include_str!("pipeline.rs");
+        // Built with concat! so this test's own text does not match.
+        for needle in [
+            concat!("google", "apis"),
+            concat!("ureq", "::"),
+            concat!("native", "_tls"),
+            concat!("https", "://"),
+        ] {
+            assert!(!src.contains(needle), "pipeline.rs still contains {needle:?}");
+        }
+    }
 }

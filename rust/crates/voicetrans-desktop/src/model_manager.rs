@@ -14,10 +14,15 @@ pub enum EngineState {
     Error(String),
 }
 
+/// `models.json`: `files` (ASR, VAD, tagging) and `nmt` (the offline translation models) are plain files;
+/// `archives` (empty since catalog v2) are tar.bz2 members.
 #[derive(Debug, Deserialize)]
 struct ModelsConfig {
+    #[serde(default)]
     archives: Vec<ArchiveEntry>,
     files: Vec<FileEntry>,
+    #[serde(default)]
+    nmt: Vec<FileEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -43,10 +48,39 @@ struct FileEntry {
     url: String,
     sha256: String,
     dest: String,
+    /// Bytes; only weighs the progress bar.
+    #[serde(default)]
+    size: u64,
 }
 
 static MODELS_JSON_DEFAULT: &str =
     include_str!("../../../../app/src/main/assets/models/models.json");
+
+/// The catalog: `models_dir/models.json` when present and readable, otherwise the one built into the binary.
+fn load_catalog(models_dir: &Path) -> Result<ModelsConfig, String> {
+    if let Some(cfg) = fs::read_to_string(models_dir.join("models.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+    {
+        return Ok(cfg);
+    }
+    serde_json::from_str(MODELS_JSON_DEFAULT).map_err(|e| format!("Lỗi đọc models.json: {e}"))
+}
+
+/// Relative paths of the offline translation model files (`nmt` group of the catalog).
+pub fn nmt_dests(models_dir: &Path) -> Vec<String> {
+    load_catalog(models_dir)
+        .map(|cfg| cfg.nmt.into_iter().map(|f| f.dest).collect())
+        .unwrap_or_default()
+}
+
+/// The translation model files that are not on disk yet.
+pub fn missing_nmt_files(models_dir: &Path) -> Vec<String> {
+    nmt_dests(models_dir)
+        .into_iter()
+        .filter(|rel| !models_dir.join(rel).exists())
+        .collect()
+}
 
 #[cfg(target_os = "windows")]
 pub fn ort_lib_filename() -> &'static str {
@@ -140,6 +174,7 @@ pub fn check_missing_components(models_dir: &Path) -> Vec<String> {
             missing.push(rel.to_string());
         }
     }
+    missing.extend(missing_nmt_files(models_dir));
     missing
 }
 
@@ -180,33 +215,13 @@ fn download_all_missing(
     }
 
     // 2. Parse models.json
-    let cfg_path = models_dir.join("models.json");
-    let cfg_str = fs::read_to_string(&cfg_path).unwrap_or_else(|_| MODELS_JSON_DEFAULT.to_string());
-    let cfg: ModelsConfig =
-        serde_json::from_str(&cfg_str).map_err(|e| format!("Lỗi đọc models.json: {e}"))?;
+    let cfg = load_catalog(models_dir)?;
 
-    // 3. Direct files (e.g. silero_vad.onnx)
-    for f in &cfg.files {
-        let dest = models_dir.join(&f.dest);
-        if verify_sha256(&dest, &f.sha256) {
-            continue;
-        }
-        on_progress(0.15, format!("Đang tải {}...", f.id));
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let tmp = dest.with_extension("tmp");
-        download_to_file(&f.url, &tmp, &|frac| {
-            on_progress(0.15 + frac * 0.15, format!("Đang tải {} ({:.0}%)...", f.id, frac * 100.0));
-        })?;
-        if !verify_sha256(&tmp, &f.sha256) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("Sai mã kiểm tra SHA-256 cho {}", f.id));
-        }
-        fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
-    }
+    // 3. Direct files (ASR, VAD, tagging), then the offline translation models (~800 MB)
+    download_files(models_dir, &cfg.files, 0.15, 0.15, on_progress)?;
+    download_files(models_dir, &cfg.nmt, 0.30, 0.55, on_progress)?;
 
-    // 4. Archives (e.g. asr-sense-voice, audio-tagging)
+    // 4. Archives (none since catalog v2)
     for arch in &cfg.archives {
         let all_ok = arch
             .files
@@ -217,10 +232,10 @@ fn download_all_missing(
         }
 
         let tmp_arch = models_dir.join(format!("{}.tar.bz2.tmp", arch.id));
-        on_progress(0.30, format!("Đang tải {}...", arch.id));
+        on_progress(0.85, format!("Đang tải {}...", arch.id));
         download_to_file(&arch.url, &tmp_arch, &|frac| {
             on_progress(
-                0.30 + frac * 0.55,
+                0.85 + frac * 0.05,
                 format!("Đang tải {} ({:.0}%)...", arch.id, frac * 100.0),
             );
         })?;
@@ -241,6 +256,43 @@ fn download_all_missing(
         return Err(format!("Vẫn còn thiếu file: {}", still_missing.join(", ")));
     }
     on_progress(1.0, "Engine & Model đã sẵn sàng.".into());
+    Ok(())
+}
+
+/// Downloads every entry whose file is missing or fails its SHA-256 check. Progress runs from `base` to
+/// `base + span`, weighted by the entries' sizes.
+fn download_files(
+    models_dir: &Path,
+    entries: &[FileEntry],
+    base: f32,
+    span: f32,
+    on_progress: &dyn Fn(f32, String),
+) -> Result<(), String> {
+    let total: u64 = entries.iter().map(|f| f.size.max(1)).sum::<u64>().max(1);
+    let mut done = 0u64;
+    for f in entries {
+        let weight = f.size.max(1);
+        let dest = models_dir.join(&f.dest);
+        if verify_sha256(&dest, &f.sha256) {
+            done += weight;
+            continue;
+        }
+        let at = |frac: f32| base + span * ((done as f32 + frac * weight as f32) / total as f32);
+        on_progress(at(0.0), format!("Đang tải {}...", f.id));
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let tmp = dest.with_extension("tmp");
+        download_to_file(&f.url, &tmp, &|frac| {
+            on_progress(at(frac), format!("Đang tải {} ({:.0}%)...", f.id, frac * 100.0));
+        })?;
+        if !verify_sha256(&tmp, &f.sha256) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Sai mã kiểm tra SHA-256 cho {}", f.id));
+        }
+        fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
+        done += weight;
+    }
     Ok(())
 }
 
@@ -399,4 +451,44 @@ fn verify_sha256(path: &Path, expected_hex: &str) -> bool {
     let digest = hasher.finalize();
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     hex.eq_ignore_ascii_case(expected_hex)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("voicetrans-mm-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn catalog_has_the_nmt_group() {
+        let cfg: ModelsConfig = serde_json::from_str(MODELS_JSON_DEFAULT).unwrap();
+        assert!(!cfg.nmt.is_empty());
+        let dests: Vec<&str> = cfg.nmt.iter().map(|f| f.dest.as_str()).collect();
+        assert!(dests.contains(&"nmt/opus-zh-vi/encoder_model.onnx"));
+        assert!(dests.contains(&"nmt/nllb-600m/decoder_model_merged.onnx"));
+        assert!(cfg.nmt.iter().all(|f| f.size > 0 && f.sha256.len() == 64));
+    }
+
+    #[test]
+    fn missing_components_include_nmt_files() {
+        let dir = empty_dir("missing");
+        let missing = check_missing_components(&dir);
+        assert!(missing.iter().any(|m| m == "nmt/opus-zh-vi/meta.json"));
+        assert!(missing.iter().any(|m| m == "nmt/nllb-600m/sentencepiece.bpe.model"));
+        assert!(missing.iter().any(|m| m == "vad/silero_vad.onnx"));
+
+        for rel in nmt_dests(&dir) {
+            let p = dir.join(&rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b"x").unwrap();
+        }
+        let missing = check_missing_components(&dir);
+        assert!(missing.iter().all(|m| !m.starts_with("nmt/")), "{missing:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
