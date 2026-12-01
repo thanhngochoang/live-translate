@@ -1353,22 +1353,7 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
     let hold_armed = false;
     let hold_dragging = platform::is_hold_dragging() || hold_armed;
     let bg_alpha = (snapshot.config.bg_opacity.clamp(0.1, 0.95) * 255.0) as u8;
-    let border_color = if hold_dragging {
-        ACCENT_SOFT
-    } else if snapshot.config.is_locked {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 24)
-    } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 52)
-    };
-
-    let frame_style = egui::Frame::none()
-        .fill(Color32::from_rgba_unmultiplied(11, 13, 18, bg_alpha))
-        .rounding(Rounding::same(12.0))
-        .stroke(Stroke::new(
-            if hold_dragging { 2.0_f32 } else { 1.0_f32 },
-            border_color,
-        ))
-        .inner_margin(egui::Margin::same(14.0));
+    let frame_style = float_sub_frame(bg_alpha);
 
     let mut visuals = egui::Visuals::dark();
     visuals.window_fill = Color32::TRANSPARENT;
@@ -1443,6 +1428,10 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                 }
             });
 
+            let (x_range, y, stroke) =
+                float_sub_top_border(frame_resp.response.rect, hold_dragging, snapshot.config.is_locked);
+            ui.painter().hline(x_range, y, stroke);
+
             #[cfg(not(target_os = "windows"))]
             if hold_to_move(ctx, ui, frame_resp.response.rect, shared, snapshot.config.is_locked)
                 != hold_armed
@@ -1460,6 +1449,31 @@ fn render_float_sub_viewport(ctx: &egui::Context, shared: &Arc<Mutex<SharedOverl
                 )));
             }
         });
+}
+
+/// Corner radius of the float sub's background.
+const FLOAT_SUB_ROUNDING: f32 = 12.0;
+
+/// The float sub's background: a rounded box at the user's opacity, with no outline (only a top border).
+fn float_sub_frame(bg_alpha: u8) -> egui::Frame {
+    egui::Frame::none()
+        .fill(Color32::from_rgba_unmultiplied(11, 13, 18, bg_alpha))
+        .rounding(Rounding::same(FLOAT_SUB_ROUNDING))
+        .inner_margin(egui::Margin::same(14.0))
+}
+
+/// The float sub's only border: one line along its top edge, between the rounded corners. It turns into the
+/// accent colour while a press-and-hold has armed a move.
+fn float_sub_top_border(rect: egui::Rect, moving: bool, locked: bool) -> (egui::Rangef, f32, Stroke) {
+    let color = if moving {
+        ACCENT_SOFT
+    } else if locked {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 24)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 52)
+    };
+    let x_range = egui::Rangef::new(rect.left() + FLOAT_SUB_ROUNDING, rect.right() - FLOAT_SUB_ROUNDING);
+    (x_range, rect.top(), Stroke::new(if moving { 2.0_f32 } else { 1.0_f32 }, color))
 }
 
 /// Hint shown on an empty float sub, matching how it moves on this platform.
@@ -1792,6 +1806,23 @@ mod hold_to_move_tests {
     #[test]
     fn float_sub_backdrop_is_fully_transparent_so_the_opacity_slider_decides() {
         assert_eq!(viewport_clear_color()[3], 0.0);
+    }
+}
+
+#[cfg(test)]
+mod float_sub_border_tests {
+    use super::*;
+
+    #[test]
+    fn the_float_sub_has_no_outline_only_a_top_border() {
+        assert_eq!(float_sub_frame(128).stroke, Stroke::NONE);
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(680.0, 100.0));
+        let (x, y, stroke) = float_sub_top_border(rect, false, false);
+        assert_eq!(y, 20.0, "along the top edge");
+        assert_eq!((x.min, x.max), (22.0, 678.0), "between the rounded corners");
+        assert_eq!(stroke.width, 1.0);
+        let (_, _, armed) = float_sub_top_border(rect, true, false);
+        assert_eq!((armed.width, armed.color), (2.0, ACCENT_SOFT));
     }
 }
 
