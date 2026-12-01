@@ -121,7 +121,9 @@ REVIEW_FOCUS_LINES = [
 ]
 
 
-# Quality floors (chrF++ on FLORES devtest[:200], beam 4), measured 2026-11-30: NLLB trimmed int8 57.25, OPUS int8 30.09.
+# Quality floors (chrF++ on FLORES devtest[:200], beam 4), measured 2026-11-30 with Python ORT 1.32: NLLB trimmed int8
+# 57.25, OPUS int8 30.09. On the Android ORT 1.28.2 runtime (emulator) OPUS int8 scored 29.40 and fp32 29.75: int8 results
+# vary by runtime and CPU, so the device tests (NmtEngineGoldenTest) compare by chrF, not exact text.
 NLLB_CHRF_FLOOR = 56.5
 OPUS_CHRF_FLOOR = 29.5
 
