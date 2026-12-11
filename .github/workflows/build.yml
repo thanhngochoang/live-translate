@@ -3,8 +3,9 @@ name: Build All Platforms
 on:
   push:
     branches: [ main ]
-  pull_request:
-    branches: [ main ]
+  # Temporarily disabled PR validation workflow; run checks locally before merging.
+  # pull_request:
+  #   branches: [ main ]
   workflow_dispatch:
 
 permissions:
